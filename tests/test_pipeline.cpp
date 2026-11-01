@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 
+#include "pipecat/pipeline/parallel_pipeline.hpp"
 #include "pipecat/tests/utils.hpp"
 #include "pipecat/workers/runner.hpp"
 
@@ -165,6 +166,33 @@ BOOST_AUTO_TEST_CASE(jobs_between_workers) {
     BOOST_TEST((result->status == JobStatus::Completed));
     BOOST_TEST(result->response->at("value").as_int64() == 42);
   }());
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE(parallel)
+
+BOOST_AUTO_TEST_CASE(each_branch_sees_every_frame_once_out) {
+  // Both branches uppercase; identical outputs are distinct frames, so both leave.
+  auto parallel = std::make_shared<ParallelPipeline>(std::vector<std::vector<FrameProcessorPtr>>{
+      {std::make_shared<UpperProcessor>()}, {std::make_shared<SlowProcessor>()}});
+  auto result = run_sync(run_test(parallel, {.frames_to_send = {std::make_shared<TextFrame>("hi")}}));
+  int upper = 0, original = 0;
+  for (auto& f : result.down) {
+    if (auto* t = frame_cast<TextFrame>(f)) (t->text == "HI" ? upper : original)++;
+  }
+  BOOST_TEST(upper == 1);
+  BOOST_TEST(original == 1);
+}
+
+BOOST_AUTO_TEST_CASE(end_frame_waits_for_slow_branch) {
+  auto parallel = std::make_shared<ParallelPipeline>(std::vector<std::vector<FrameProcessorPtr>>{
+      {std::make_shared<UpperProcessor>()}, {std::make_shared<SlowProcessor>()}});
+  // The EndFrame is queued right behind the text; the slow branch's text must
+  // still get out before the pipeline ends.
+  auto result = run_sync(run_test(parallel, {.frames_to_send = {std::make_shared<TextFrame>("x")},
+                                             .expected_down_frames = std::vector{frame_type<TextFrame>(),
+                                                                                 frame_type<TextFrame>()}}));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
