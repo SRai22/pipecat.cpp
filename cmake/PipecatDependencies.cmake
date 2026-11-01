@@ -28,8 +28,13 @@ if(WIN32)
   set_target_properties(pipecat_openssl_ssl PROPERTIES
     IMPORTED_LOCATION "${_ossl}/Bin/VC17/x64/libssl.lib"
     INTERFACE_INCLUDE_DIRECTORIES "${_ossl}/include")
+  # The prebuilt OpenSSL is built with zlib compression support.
+  add_library(pipecat_zlib STATIC IMPORTED)
+  set_target_properties(pipecat_zlib PROPERTIES
+    IMPORTED_LOCATION "${PIPECAT_THIRDPARTY_DIR}/zlib/Bin/VC17/x64/zlib.lib"
+    INTERFACE_INCLUDE_DIRECTORIES "${PIPECAT_THIRDPARTY_DIR}/zlib/include")
   target_link_libraries(pipecat_deps INTERFACE
-    pipecat_openssl_ssl pipecat_openssl_crypto ws2_32 mswsock crypt32 advapi32 user32 bcrypt)
+    pipecat_openssl_ssl pipecat_openssl_crypto pipecat_zlib ws2_32 mswsock crypt32 advapi32 user32 bcrypt)
 else()
   find_package(Boost 1.83 REQUIRED)
   find_package(OpenSSL REQUIRED)

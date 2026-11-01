@@ -1,0 +1,104 @@
+// HTTP(S) and WebSocket clients on Boost.Beast, for services.
+#pragma once
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <boost/asio/ssl/context.hpp>
+
+#include "pipecat/utils/asyncio.hpp"
+
+namespace pipecat {
+
+struct Url {
+  std::string scheme;  ///< http, https, ws or wss
+  std::string host;
+  std::string port;
+  std::string target;  ///< path and query, at least "/"
+  bool secure() const { return scheme == "https" || scheme == "wss"; }
+};
+
+/// Parses an absolute URL. Throws std::invalid_argument on malformed input.
+Url parse_url(std::string_view url);
+
+/// Percent-encodes a query parameter value.
+std::string url_encode(std::string_view value);
+
+using Headers = std::vector<std::pair<std::string, std::string>>;
+
+struct HttpResponse {
+  int status = 0;
+  Headers headers;
+  std::string body;
+};
+
+/// Sends HTTP requests. Each request opens its own connection; services
+/// keep long-lived streams on WebSockets.
+class HttpClient {
+ public:
+  /// Sends a request and reads the whole response. Non-2xx responses throw
+  /// HttpError carrying the status and body; connection failures throw
+  /// ConnectionError.
+  static Awaitable<HttpResponse> request(std::string method, std::string url, Headers headers = {},
+                                         std::string body = {}, Seconds timeout = Seconds(30));
+
+  /// Sends a request and hands the response body to `on_data` as it arrives.
+  static Awaitable<int> stream(std::string method, std::string url, Headers headers, std::string body,
+                               std::function<Awaitable<void>(std::string_view)> on_data,
+                               Seconds connect_timeout = Seconds(30));
+
+  static Awaitable<HttpResponse> post_json(std::string url, Headers headers, std::string json_body) {
+    headers.emplace_back("Content-Type", "application/json");
+    co_return co_await request("POST", std::move(url), std::move(headers), std::move(json_body));
+  }
+};
+
+/// Splits a Server-Sent Events stream into events.
+class SSEParser {
+ public:
+  struct Event {
+    std::string event;
+    std::string data;
+  };
+  /// Feeds raw bytes and returns the events completed by them.
+  std::vector<Event> feed(std::string_view chunk);
+
+ private:
+  std::string buffer_;
+  Event current_;
+};
+
+/// A WebSocket message.
+struct WebsocketMessage {
+  bool binary = false;
+  std::string data;
+};
+
+/// A WebSocket client connection (ws:// or wss://).
+class WebsocketClient {
+ public:
+  virtual ~WebsocketClient() = default;
+
+  /// Connects. Throws HttpError if the handshake is refused, ConnectionError otherwise.
+  static Awaitable<std::unique_ptr<WebsocketClient>> connect(std::string url, Headers headers = {},
+                                                             Seconds timeout = Seconds(30));
+
+  virtual Awaitable<void> send_text(std::string text) = 0;
+  virtual Awaitable<void> send_binary(std::string data) = 0;
+  /// Waits for the next message. Throws when the connection closes.
+  virtual Awaitable<WebsocketMessage> receive() = 0;
+  virtual Awaitable<void> close() = 0;
+  virtual bool is_open() const = 0;
+};
+
+namespace detail {
+/// Shared TLS context with the system's trusted roots.
+asio::ssl::context& tls_context();
+}  // namespace detail
+
+}  // namespace pipecat

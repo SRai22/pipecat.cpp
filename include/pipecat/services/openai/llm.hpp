@@ -1,0 +1,42 @@
+// OpenAI (and OpenAI-compatible) chat completions LLM service.
+#pragma once
+
+#include <string>
+
+#include "pipecat/services/llm_service.hpp"
+
+namespace pipecat {
+
+struct OpenAILLMOptions {
+  std::string api_key;
+  /// Chat completions endpoint base; any OpenAI-compatible server works.
+  std::string base_url = "https://api.openai.com/v1";
+  std::string model = "gpt-4.1";
+  /// Extra settings sent with each request (temperature, max_tokens, seed, ...).
+  boost::json::object settings;
+  /// Extra HTTP headers (e.g. OpenAI-Organization).
+  std::vector<std::pair<std::string, std::string>> headers;
+  LLMServiceOptions llm;
+};
+
+/// Streams chat completions from `{base_url}/chat/completions`.
+///
+/// Many providers expose the same API (Groq, Together, OpenRouter, DeepSeek,
+/// Fireworks, Ollama, vLLM...); point `base_url` at them.
+class OpenAILLMService : public LLMService {
+ public:
+  explicit OpenAILLMService(OpenAILLMOptions options, const char* type_name = "OpenAILLMService");
+
+  /// The JSON request body for a context.
+  virtual boost::json::object build_chat_completion_params(const LLMContext& context) const;
+
+  Awaitable<std::optional<std::string>> run_inference(const LLMContext& context) override;
+
+ protected:
+  Awaitable<void> process_context(LLMContextPtr context) override;
+  std::vector<std::pair<std::string, std::string>> request_headers() const;
+
+  OpenAILLMOptions openai_options_;
+};
+
+}  // namespace pipecat

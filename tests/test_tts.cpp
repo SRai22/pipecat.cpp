@@ -1,0 +1,111 @@
+#include <boost/test/unit_test.hpp>
+
+#include "pipecat/services/tts_service.hpp"
+#include "pipecat/tests/utils.hpp"
+
+using namespace pipecat;
+namespace json = boost::json;
+
+namespace {
+
+/// Returns 10ms of silence per sentence, synchronously (like an HTTP TTS).
+class MockTTSService : public TTSService {
+ public:
+  MockTTSService() : TTSService(json::object{{"voice", "mock"}}, {}, "MockTTSService") {}
+  std::vector<std::string> spoken;
+
+  Awaitable<void> run_tts(const std::string& text, const std::string& context_id) override {
+    spoken.push_back(text);
+    co_await append_audio(context_id, std::string(sample_rate() / 100 * 2, '\0'));
+  }
+};
+
+/// Sends audio later from a task of its own (like a WebSocket TTS), and only
+/// completes the context when flushed.
+class MockStreamingTTSService : public TTSService {
+ public:
+  MockStreamingTTSService() : TTSService(json::object{}, {}, "MockStreamingTTSService") {}
+  std::vector<std::string> interrupted;
+
+  Awaitable<void> run_tts(const std::string& text, const std::string& context_id) override {
+    create_task(deliver(context_id), "deliver");
+    co_return;
+  }
+  Awaitable<void> flush_audio(const std::string& context_id) override {
+    create_task(finish(context_id), "finish");
+    co_return;
+  }
+  Awaitable<void> on_audio_context_interrupted(const std::string& context_id) override {
+    interrupted.push_back(context_id);
+    co_return;
+  }
+
+ private:
+  Awaitable<void> deliver(std::string id) {
+    co_await sleep(Seconds(0.05));
+    co_await append_audio(id, std::string(320, '\0'));
+  }
+  Awaitable<void> finish(std::string id) {
+    co_await sleep(Seconds(0.1));
+    co_await remove_audio_context(id);
+  }
+};
+
+std::vector<FramePtr> llm_response(std::vector<std::string> tokens) {
+  std::vector<FramePtr> frames{std::make_shared<LLMFullResponseStartFrame>()};
+  for (auto& t : tokens) frames.push_back(std::make_shared<LLMTextFrame>(t));
+  frames.push_back(std::make_shared<LLMFullResponseEndFrame>());
+  return frames;
+}
+
+}  // namespace
+
+BOOST_AUTO_TEST_SUITE(tts)
+
+BOOST_AUTO_TEST_CASE(speaks_sentences_in_order) {
+  auto tts = std::make_shared<MockTTSService>();
+  auto frames = llm_response({"Hello ", "there. ", "How are ", "you?"});
+  run_sync(run_test(tts, {.frames_to_send = frames,
+                          .expected_down_frames = std::vector{
+                              frame_type<TTSMetadataFrame>(), frame_type<LLMFullResponseStartFrame>(), frame_type<TTSStartedFrame>(),
+                              frame_type<TTSAudioRawFrame>(), frame_type<TTSTextFrame>(), frame_type<TTSAudioRawFrame>(),
+                              frame_type<TTSTextFrame>(), frame_type<TTSStoppedFrame>(),
+                              frame_type<LLMFullResponseEndFrame>()}}));
+  BOOST_REQUIRE_EQUAL(tts->spoken.size(), 2u);
+  BOOST_TEST(tts->spoken[0] == "Hello there.");
+  BOOST_TEST(tts->spoken[1] == "How are you?");
+}
+
+BOOST_AUTO_TEST_CASE(speak_frame_is_its_own_turn) {
+  auto tts = std::make_shared<MockTTSService>();
+  auto result = run_sync(run_test(tts, {.frames_to_send = {std::make_shared<TTSSpeakFrame>("Welcome!")},
+                                        .expected_down_frames = std::vector{
+                                            frame_type<TTSMetadataFrame>(), frame_type<TTSStartedFrame>(), frame_type<TTSAudioRawFrame>(),
+                                            frame_type<TTSTextFrame>(), frame_type<TTSStoppedFrame>()}}));
+}
+
+BOOST_AUTO_TEST_CASE(streaming_audio_keeps_order) {
+  auto tts = std::make_shared<MockStreamingTTSService>();
+  auto frames = llm_response({"One. ", "Two."});
+  auto result = run_sync(run_test(tts, {.frames_to_send = frames}));
+  // Audio arrives after the end of the response, but leaves before it.
+  size_t end_index = 0, last_audio = 0;
+  for (size_t i = 0; i < result.down.size(); ++i) {
+    if (is<TTSAudioRawFrame>(result.down[i])) last_audio = i;
+    if (is<LLMFullResponseEndFrame>(result.down[i])) end_index = i;
+  }
+  BOOST_TEST(last_audio > 0u);
+  BOOST_TEST(end_index > last_audio);
+}
+
+BOOST_AUTO_TEST_CASE(interruption_cancels_contexts) {
+  auto tts = std::make_shared<MockStreamingTTSService>();
+  std::vector<FramePtr> frames{std::make_shared<LLMFullResponseStartFrame>(), std::make_shared<LLMTextFrame>("One. "),
+                               std::make_shared<LLMTextFrame>("Two"), std::make_shared<SleepFrame>(0.01),
+                               std::make_shared<InterruptionFrame>(), std::make_shared<SleepFrame>(0.2)};
+  auto result = run_sync(run_test(tts, {.frames_to_send = frames}));
+  BOOST_TEST(tts->interrupted.size() == 1u);
+  for (auto& f : result.down) BOOST_TEST(!is<TTSAudioRawFrame>(f));
+}
+
+BOOST_AUTO_TEST_SUITE_END()

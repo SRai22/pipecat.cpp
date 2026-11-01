@@ -23,6 +23,8 @@ target_link_libraries(pipecat PUBLIC pipecat_deps)
 
 if(MSVC)
   target_compile_options(pipecat PUBLIC /bigobj /utf-8 /W3 /permissive- /Zc:__cplusplus)
+  # The prebuilt third-party libraries ship without their PDBs.
+  target_link_options(pipecat INTERFACE /ignore:4099)
   target_compile_definitions(pipecat PUBLIC _WIN32_WINNT=0x0A00 NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 else()
   target_compile_options(pipecat PRIVATE -Wall -Wextra -Wno-unused-parameter)
