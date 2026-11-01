@@ -9,7 +9,9 @@
 
 #include "pipecat/adapters/llm/base_llm_adapter.hpp"
 #include "pipecat/processors/aggregators/llm_context.hpp"
+#include "pipecat/expressive/instructions.hpp"
 #include "pipecat/services/ai_service.hpp"
+#include "pipecat/turns/speculation_gate.hpp"
 
 namespace pipecat {
 
@@ -41,6 +43,17 @@ struct LLMServiceOptions {
   std::optional<double> function_call_timeout_secs;
   /// Appended as a system message to every inference.
   std::optional<std::string> system_instruction;
+  /// Expressive conversation: when set, the LLM is taught the expression tags the TTS service
+  /// performs (its TTSMetadataFrame), offered and guided by this policy, so it writes them.
+  std::optional<ExpressionPolicy> expression_policy;
+};
+
+/// Overrides for a one-shot inference (`run_inference()`).
+struct InferenceOptions {
+  /// Cap on the response length.
+  std::optional<int> max_tokens;
+  /// Replaces the service's system instruction.
+  std::optional<std::string> system_instruction;
 };
 
 /// Base class for LLM services.
@@ -71,12 +84,17 @@ class LLMService : public AIService {
   void unregister_function(const std::string& function_name);
   bool has_function(const std::string& function_name) const;
 
+  /// Summarizes the older messages of `frame.context`. Returns the summary text and the
+  /// index of the last message it covers. Throws when there is nothing to summarize or
+  /// the LLM returns nothing.
+  Awaitable<std::pair<std::string, int>> generate_summary(const LLMContextSummaryRequestFrame& frame);
+
   /// Runs the function calls an LLM response asked for.
   Awaitable<void> run_function_calls(std::vector<FunctionCallFromLLM> function_calls);
 
   /// One-shot inference outside the pipeline (e.g. for summaries). Returns the
   /// response text. The default throws.
-  virtual Awaitable<std::optional<std::string>> run_inference(const LLMContext& context);
+  virtual Awaitable<std::optional<std::string>> run_inference(const LLMContext& context, InferenceOptions options = {});
 
   std::shared_ptr<ServiceMetadataFrame> service_metadata_frame() override;
   Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override;
@@ -90,7 +108,9 @@ class LLMService : public AIService {
 
   /// Pushes response text as an LLMTextFrame.
   Awaitable<void> push_llm_text(const std::string& text);
-  LLMInvocationParams invocation_params(const LLMContext& context) const;
+  /// `system_override` replaces the service's system instruction when set.
+  LLMInvocationParams invocation_params(const LLMContext& context,
+                                        const std::optional<std::string>& system_override = std::nullopt) const;
 
   LLMServiceOptions options_;
 
@@ -110,6 +130,10 @@ class LLMService : public AIService {
   };
 
   Awaitable<void> handle_context_frame(std::shared_ptr<LLMContextFrame> frame);
+  Awaitable<void> handle_user_turn_response_cancel();
+  void handle_tts_metadata(const TTSMetadataFrame& frame);
+  std::optional<std::string> composed_system_instruction() const;
+  Awaitable<void> generate_summary_task(std::shared_ptr<LLMContextSummaryRequestFrame> frame);
   void sync_registered_tool_handlers(const std::shared_ptr<ToolsSchema>& tools);
   Awaitable<void> run_function_call(std::shared_ptr<RunnerItem> runner);
   Awaitable<void> sequential_runner_handler();
@@ -119,12 +143,17 @@ class LLMService : public AIService {
   Awaitable<void> timeout_function_call(std::shared_ptr<RunnerItem> runner);
 
   std::unique_ptr<BaseLLMAdapter> adapter_;
+  /// Holds the response of a speculative inference until its turn is confirmed.
+  SpeculationGate speculation_gate_;
+  /// The instruction teaching the expression tags the TTS service performs, once known.
+  std::optional<std::string> expression_instruction_;
   std::optional<bool> skip_tts_;
   std::map<std::string, RegistryItem> functions_;
   std::map<std::string, std::pair<Task, std::shared_ptr<RunnerItem>>> function_call_tasks_;
   Queue<std::shared_ptr<RunnerItem>> sequential_queue_;
   Task sequential_runner_task_;
   Task context_task_;
+  Task summary_task_;
 };
 
 }  // namespace pipecat

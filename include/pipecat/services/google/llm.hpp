@@ -1,0 +1,68 @@
+// Google Gemini LLM service (generateContent REST API, SSE streaming).
+#pragma once
+
+#include <map>
+#include <optional>
+#include <string>
+
+#include "pipecat/adapters/llm/base_llm_adapter.hpp"
+#include "pipecat/services/llm_service.hpp"
+
+namespace pipecat {
+
+/// Converts the universal (OpenAI-format) context to Gemini `contents`:
+/// system messages become the system instruction, assistant tool calls become
+/// `functionCall` parts and tool results `functionResponse` parts of a user
+/// turn. The thought signature of a tool call is kept (by tool call id) and
+/// replayed on its `functionCall` part.
+///
+/// `LLMInvocationParams::messages` holds the Gemini contents.
+class GeminiLLMAdapter : public BaseLLMAdapter {
+ public:
+  std::string id_for_llm_specific_messages() const override { return "google"; }
+  LLMInvocationParams get_llm_invocation_params(const LLMContext& context,
+                                                const std::optional<std::string>& system_instruction) const override;
+  boost::json::array to_provider_tools_format(const ToolsSchema& tools) const override;
+
+  void store_thought_signature(const std::string& tool_call_id, std::string signature);
+
+ private:
+  std::map<std::string, std::string> signature_by_tool_call_;
+};
+
+struct GeminiLLMOptions {
+  std::string api_key;
+  std::string base_url = "https://generativelanguage.googleapis.com/v1beta";
+  std::string model = "gemini-2.5-flash";
+  /// Gemini 2.5 thinking tokens; 0 turns thinking off (fastest for voice).
+  std::optional<int> thinking_budget = 0;
+  /// Gemini 3 thinking level ("minimal", "low", ...). Used instead of the budget when set.
+  std::optional<std::string> thinking_level;
+  /// Ask for thought summaries and push them as LLMThought frames.
+  bool include_thoughts = false;
+  std::optional<int> max_output_tokens;
+  std::optional<double> temperature;
+  /// Extra top-level request fields (sent as-is).
+  boost::json::object settings;
+  LLMServiceOptions llm;
+};
+
+/// Streams `{base_url}/models/{model}:streamGenerateContent`.
+class GeminiLLMService : public LLMService {
+ public:
+  explicit GeminiLLMService(GeminiLLMOptions options);
+
+  boost::json::object build_request(const LLMContext& context, const InferenceOptions& overrides = {}) const;
+  Awaitable<std::optional<std::string>> run_inference(const LLMContext& context, InferenceOptions options = {}) override;
+
+ protected:
+  Awaitable<void> process_context(LLMContextPtr context) override;
+
+ private:
+  std::vector<std::pair<std::string, std::string>> request_headers() const;
+  GeminiLLMAdapter& adapter() const { return static_cast<GeminiLLMAdapter&>(get_llm_adapter()); }
+
+  GeminiLLMOptions gemini_;
+};
+
+}  // namespace pipecat

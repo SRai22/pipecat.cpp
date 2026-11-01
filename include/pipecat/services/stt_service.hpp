@@ -5,6 +5,7 @@
 #include <string>
 
 #include "pipecat/services/ai_service.hpp"
+#include "pipecat/turns/user_turn_strategies.hpp"
 
 namespace pipecat {
 
@@ -17,6 +18,13 @@ struct STTServiceOptions {
   /// Seconds from end of speech to final transcript, 99th percentile.
   double ttfs_p99_latency = 1.0;
   std::string user_id = "user";
+  /// Answer a predicted end of turn ahead of the committed one (for services that
+  /// predict one). Off by default: it spends an inference on every prediction,
+  /// including the ones the service withdraws.
+  bool enable_eager_end_of_turn = false;
+  /// Whether the committed transcript is close enough to the predicted one to keep
+  /// the speculative response; NormalizedMatch when unset.
+  std::shared_ptr<EagerMatchPolicy> eager_match_policy;
 };
 
 /// Base class for STT services. Subclasses implement `run_stt()` to send
@@ -26,6 +34,12 @@ struct STTServiceOptions {
 /// transcript. A service whose provider confirms finalization calls
 /// `request_finalize()` when asking, and `confirm_finalize()` when told; the
 /// next transcription is then marked `finalized`.
+///
+/// A service that predicts the end of a turn before committing to it reports it with
+/// `push_eager_end_of_turn()`, withdraws it with `cancel_eager_end_of_turn()` when the
+/// user resumes, and calls `clear_eager_end_of_turn()` when the turn commits. All three
+/// are safe when no prediction is outstanding, and inert unless `enable_eager_end_of_turn`
+/// is set. At most one prediction is outstanding at a time.
 ///
 /// Events: on_connected(), on_disconnected(), on_connection_error(std::string)
 class STTService : public AIService {
@@ -44,11 +58,25 @@ class STTService : public AIService {
   /// Sends audio to the provider.
   virtual Awaitable<void> run_stt(const std::string& audio) = 0;
 
+  bool eager_end_of_turn_pending() const { return eager_end_of_turn_pending_; }
+  /// The turn strategies this service recommends: both leave turn detection to the
+  /// service, and the eager ones also answer a predicted end of turn.
+  UserTurnStrategies recommended_user_turn_strategies(bool enable_interruptions = true) const;
+
  protected:
   bool is_own_settings_frame(const FramePtr& frame) const override { return is<STTUpdateSettingsFrame>(frame); }
   /// Called when VAD reports the user stopped speaking (e.g. to finalize).
   virtual Awaitable<void> on_user_stopped_speaking() { co_return; }
   virtual Awaitable<void> on_user_started_speaking() { co_return; }
+
+  /// Reports that the turn has probably ended.
+  Awaitable<void> push_eager_end_of_turn(const std::string& transcript, std::optional<std::string> language = std::nullopt,
+                                         boost::json::value result = nullptr);
+  /// Withdraws the prediction.
+  Awaitable<void> cancel_eager_end_of_turn();
+  /// Resolves the prediction without withdrawing it: the committed transcript settles
+  /// whatever was generated from it.
+  void clear_eager_end_of_turn() { eager_end_of_turn_pending_ = false; }
 
   void request_finalize() { finalize_requested_ = true; }
   void confirm_finalize();
@@ -66,6 +94,7 @@ class STTService : public AIService {
   Awaitable<void> ttfb_timeout_handler();
 
   bool muted_ = false;
+  bool eager_end_of_turn_pending_ = false;
   bool finalize_requested_ = false;
   bool finalize_pending_ = false;
   double audio_seconds_ = 0;

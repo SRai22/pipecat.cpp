@@ -71,6 +71,30 @@ Awaitable<void> STTService::process_frame(FramePtr frame, FrameDirection directi
   if (!is<STTUpdateSettingsFrame>(frame)) co_await push_frame(frame, direction);
 }
 
+UserTurnStrategies STTService::recommended_user_turn_strategies(bool enable_interruptions) const {
+  if (!options_.enable_eager_end_of_turn) return external_user_turn_strategies(enable_interruptions);
+  return eager_user_turn_strategies(options_.eager_match_policy, 5.0, enable_interruptions);
+}
+
+Awaitable<void> STTService::push_eager_end_of_turn(const std::string& transcript, std::optional<std::string> language,
+                                                   json::value result) {
+  if (!options_.enable_eager_end_of_turn) co_return;
+  eager_end_of_turn_pending_ = true;
+  auto f = std::make_shared<EagerTranscriptionFrame>();
+  f->text = transcript;
+  f->user_id = options_.user_id;
+  f->timestamp = time_now_iso8601();
+  f->language = std::move(language);
+  f->result = std::move(result);
+  co_await push_frame(f);
+}
+
+Awaitable<void> STTService::cancel_eager_end_of_turn() {
+  if (!eager_end_of_turn_pending_) co_return;
+  eager_end_of_turn_pending_ = false;
+  co_await push_frame(std::make_shared<UserTurnResponseCancelFrame>());
+}
+
 Awaitable<void> STTService::ttfb_timeout_handler() {
   // Without a confirmed finalization, the last transcript within the p99
   // window is taken as the final one.

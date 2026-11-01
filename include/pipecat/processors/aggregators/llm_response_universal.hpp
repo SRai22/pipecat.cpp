@@ -9,7 +9,9 @@
 
 #include "pipecat/audio/vad/vad_analyzer.hpp"
 #include "pipecat/processors/aggregators/llm_context.hpp"
+#include "pipecat/processors/aggregators/llm_context_summarizer.hpp"
 #include "pipecat/processors/frame_processor.hpp"
+#include "pipecat/turns/user_mute.hpp"
 #include "pipecat/turns/user_turn_controller.hpp"
 #include "pipecat/utils/string.hpp"
 
@@ -56,8 +58,40 @@ class LLMContextAggregator : public FrameProcessor {
   std::vector<TextPartForConcatenation> aggregation_;
 };
 
+inline constexpr const char* DEFAULT_EMPTY_USER_TURN_INTERRUPTED_PROMPT =
+    "The user may have said something while you were responding, but it was not "
+    "recognized. Your response was cut off there, and the conversation only includes "
+    "the part they heard, which may be none of it. Briefly ask them to repeat what they said, and "
+    "repeat any question of yours they may have missed.";
+
+/// How the user aggregator responds to a user turn with no transcript.
+///
+/// A turn can start on voice activity alone and end with no transcript (a cough,
+/// background noise, speech the STT could not recognize). By default nothing is
+/// written to the context and the LLM doesn't run. With this config the aggregator
+/// can append a developer message for such a turn and run the LLM once.
+///
+/// - Interrupted: the turn started while the bot was thinking, speaking or running a
+///   function call and cut it off; unanswered, the bot stays silent mid-response, so by
+///   default the LLM runs and the bot asks the user to repeat. A turn before the bot
+///   has first finished speaking counts as interrupted.
+/// - Idle: the bot had finished and was waiting; answering what may be noise would be
+///   intrusive, so by default the turn gets no answer.
+struct EmptyUserTurnConfig {
+  /// Developer message for an empty turn that interrupted the bot; unset leaves it unanswered.
+  std::optional<std::string> interrupted_prompt = DEFAULT_EMPTY_USER_TURN_INTERRUPTED_PROMPT;
+  /// Developer message for an empty turn while the bot was idle; unset (default) leaves it unanswered.
+  std::optional<std::string> idle_prompt;
+  /// How many empty turns in a row are answered; further ones wait for transcribed speech.
+  int max_consecutive_recoveries = 1;
+};
+
 struct LLMUserAggregatorParams {
   UserTurnStrategies user_turn_strategies;
+  /// How a turn that ends with no transcript is answered; unset disables recovery.
+  std::optional<EmptyUserTurnConfig> empty_user_turn = EmptyUserTurnConfig{};
+  /// While any says so, the user's frames (speech, audio, transcripts, interruptions) are dropped.
+  std::vector<std::shared_ptr<BaseUserMuteStrategy>> user_mute_strategies;
   /// Seconds without activity before an open user turn is ended anyway.
   double user_turn_stop_timeout = 5.0;
   /// Fires on_user_turn_idle after this many seconds waiting for the user (0 disables).
@@ -75,9 +109,10 @@ struct LLMUserAggregatorParams {
 /// the aggregator also runs VAD on InputAudioRawFrames.
 ///
 /// Events:
-/// - on_user_turn_started(), on_user_turn_inference_triggered()
+/// - on_user_turn_started(), on_user_turn_inference_triggered() (also for a speculative inference)
 /// - on_user_turn_stopped(UserTurnStoppedMessage), on_user_turn_stop_timeout()
 /// - on_user_turn_message_added(UserTurnMessageAddedMessage), on_user_turn_idle()
+/// - on_user_mute_started(), on_user_mute_stopped()
 class LLMUserAggregator : public LLMContextAggregator, public UserTurnControllerListener {
  public:
   LLMUserAggregator(LLMContextPtr context, LLMUserAggregatorParams params = {});
@@ -96,7 +131,9 @@ class LLMUserAggregator : public LLMContextAggregator, public UserTurnController
   Awaitable<void> on_controller_push_frame(FramePtr frame, FrameDirection direction) override;
   Awaitable<void> on_controller_broadcast_frame(std::function<FramePtr()> make) override;
   Awaitable<void> on_user_turn_started(BaseUserTurnStartStrategy* strategy, UserTurnStartedParams params) override;
-  Awaitable<void> on_user_turn_inference_triggered(BaseUserTurnStopStrategy* strategy) override;
+  Awaitable<void> on_user_turn_inference_triggered(BaseUserTurnStopStrategy* strategy,
+                                                   std::optional<UserTurnSpeculation> speculation) override;
+  Awaitable<void> on_user_turn_speculation_cancelled() override;
   Awaitable<void> on_user_turn_stopped(BaseUserTurnStopStrategy* strategy, UserTurnStoppedParams params) override;
   Awaitable<void> on_user_turn_resumed(UserTurnResumedParams params) override;
   Awaitable<void> on_user_turn_stop_timeout() override;
@@ -104,8 +141,14 @@ class LLMUserAggregator : public LLMContextAggregator, public UserTurnController
 
  private:
   Awaitable<std::string> push_aggregation_impl(bool run_llm);
-  Awaitable<void> maybe_emit_user_turn_stopped(bool on_session_end);
+  Awaitable<void> maybe_emit_user_turn_stopped(bool on_session_end, bool run_llm = true);
+  Awaitable<void> run_speculative_inference(const UserTurnSpeculation& speculation);
   Awaitable<void> queued_broadcast_frame(std::function<FramePtr()> make);
+  Awaitable<bool> maybe_mute_frame(const FramePtr& frame);
+  Awaitable<void> trigger_llm_run();
+  /// Runs the LLM for a user turn with no transcript (or whose answer was voided and the user
+  /// said nothing new). Returns whether the LLM was asked to respond.
+  Awaitable<bool> maybe_recover_empty_user_turn(bool interrupted_bot, bool turn_inference = false);
   Awaitable<void> handle_audio(const AudioRawFrame& audio);
   Awaitable<void> audio_idle_handler();
   Awaitable<void> user_idle_handler();
@@ -116,6 +159,13 @@ class LLMUserAggregator : public LLMContextAggregator, public UserTurnController
   std::unique_ptr<UserTurnController> controller_;
   std::string user_turn_start_timestamp_;
   std::optional<std::string> full_user_turn_aggregation_;
+  bool user_is_muted_ = false;
+
+  // Empty user turn recovery
+  bool user_turn_interrupted_bot_ = false;
+  bool user_turn_answer_voided_ = false;
+  int consecutive_empty_recoveries_ = 0;
+  int function_calls_in_progress_ = 0;
 
   // VAD
   VADState vad_state_ = VADState::Quiet;
@@ -129,14 +179,28 @@ class LLMUserAggregator : public LLMContextAggregator, public UserTurnController
   Task user_idle_task_;
 };
 
+struct LLMAssistantAggregatorParams {
+  /// Compress the context automatically when the configured thresholds are reached.
+  /// Manual summarization (LLMSummarizeContextFrame) works either way.
+  bool enable_auto_context_summarization = false;
+  LLMAutoContextSummarizationConfig auto_context_summarization_config;
+};
+
 /// Aggregates the assistant's response (LLM / TTS text) into assistant
 /// messages, and records function calls and their results in the context.
 ///
+/// Owns an LLMContextSummarizer that watches the frames it sees; see there for how context
+/// is summarized.
+///
 /// Events:
 /// - on_assistant_turn_started(), on_assistant_turn_stopped(AssistantTurnStoppedMessage)
+/// - on_summary_applied(SummaryAppliedEvent)
 class LLMAssistantAggregator : public LLMContextAggregator {
  public:
-  explicit LLMAssistantAggregator(LLMContextPtr context);
+  explicit LLMAssistantAggregator(LLMContextPtr context, LLMAssistantAggregatorParams params = {});
+
+  Awaitable<void> setup(const FrameProcessorSetup& setup) override;
+  Awaitable<void> cleanup() override;
 
   bool has_function_calls_in_progress() const { return !function_calls_in_progress_.empty(); }
 
@@ -154,6 +218,7 @@ class LLMAssistantAggregator : public LLMContextAggregator {
   Awaitable<void> trigger_assistant_turn_started();
   Awaitable<void> trigger_assistant_turn_stopped(bool interrupted = false);
 
+  std::unique_ptr<LLMContextSummarizer> summarizer_;
   std::string assistant_turn_start_timestamp_;
   // nullptr until FunctionCallInProgressFrame arrives for a started call.
   std::map<std::string, std::shared_ptr<FunctionCallInProgressFrame>> function_calls_in_progress_;
@@ -167,7 +232,8 @@ class LLMAssistantAggregator : public LLMContextAggregator {
 /// A user and an assistant aggregator sharing one context.
 class LLMContextAggregatorPair {
  public:
-  explicit LLMContextAggregatorPair(LLMContextPtr context, LLMUserAggregatorParams user_params = {});
+  explicit LLMContextAggregatorPair(LLMContextPtr context, LLMUserAggregatorParams user_params = {},
+                                    LLMAssistantAggregatorParams assistant_params = {});
 
   std::shared_ptr<LLMUserAggregator> user() const { return user_; }
   std::shared_ptr<LLMAssistantAggregator> assistant() const { return assistant_; }

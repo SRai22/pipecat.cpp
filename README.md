@@ -25,8 +25,8 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-ONNX Runtime (for Silero VAD) is fetched at configure time; turn it off with
-`-DPIPECAT_WITH_ONNXRUNTIME=OFF`.
+ONNX Runtime (Silero VAD, Smart Turn) and miniaudio (the local audio transport) are fetched at
+configure time; turn them off with `-DPIPECAT_WITH_ONNXRUNTIME=OFF` and `-DPIPECAT_WITH_MINIAUDIO=OFF`.
 
 Run the tests:
 
@@ -41,7 +41,8 @@ Run the tests:
 | Event loop, coroutines, networking | Boost.Asio, Boost.Beast (header-only) |
 | JSON | Boost.JSON (compiled into the library) |
 | TLS | OpenSSL |
-| Silero VAD | ONNX Runtime (fetched) |
+| Silero VAD, Smart Turn | ONNX Runtime (fetched) |
+| Local audio | miniaudio (fetched, single header) |
 | Tests | Boost.Test (header-only) |
 
 ## Layout
@@ -55,10 +56,12 @@ The source tree mirrors the Python package (`src/pipecat/...`):
 | `include/pipecat/pipeline` | `Pipeline`, `ParallelPipeline`, `PipelineWorker` |
 | `include/pipecat/workers` | `BaseWorker`, `WorkerRunner` |
 | `include/pipecat/bus`, `registry` | Inter-worker bus (local), messages, registry, jobs |
-| `include/pipecat/turns` | User turn strategies and controller |
-| `include/pipecat/audio` | VAD (Silero, energy), resampler, loudness, G.711 |
-| `include/pipecat/services` | `LLMService`, `STTService`, `TTSService`, OpenAI, Deepgram, Cartesia |
-| `include/pipecat/transports` | Base input/output transports, WebSocket server |
+| `include/pipecat/turns` | User turn strategies (VAD, transcription, speech timeout, Smart Turn, external, eager end of turn), mute strategies, speculation gate, controller |
+| `include/pipecat/expressive`, `adapters/tts` | Expressive conversation: expression tags, policy, LLM instructions, formatter, TTS expression adapters |
+| `include/pipecat/utils/context` | Context summarization config and helpers |
+| `include/pipecat/audio` | VAD (Silero, energy), turn analyzers (Smart Turn v3), resampler, loudness, G.711 |
+| `include/pipecat/services` | `LLMService`, `STTService`, `TTSService`, OpenAI, Anthropic, Gemini, Deepgram, Cartesia, ElevenLabs |
+| `include/pipecat/transports` | Base input/output transports, WebSocket server / client / session, local audio |
 | `include/pipecat/serializers` | Protobuf (pipecat clients), Twilio |
 | `include/pipecat/utils` | asyncio-style runtime, logging, HTTP/WebSocket clients |
 
@@ -98,6 +101,9 @@ Differences from Python worth knowing:
 - `examples/websocket_voice_bot`: Deepgram -> OpenAI -> Cartesia over a
   WebSocket with Silero VAD and RTVI. Needs `DEEPGRAM_API_KEY`,
   `OPENAI_API_KEY`, `CARTESIA_API_KEY`.
+
+- `examples/local_voice_bot`: ElevenLabs STT -> Gemini -> ElevenLabs TTS on the local microphone
+  and speakers. Needs `ELEVENLABS_API_KEY`, `GEMINI_API_KEY`. Use headphones.
 
 ## Status
 

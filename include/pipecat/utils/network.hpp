@@ -87,6 +87,8 @@ class WebsocketClient {
   /// Connects. Throws HttpError if the handshake is refused, ConnectionError otherwise.
   static Awaitable<std::unique_ptr<WebsocketClient>> connect(std::string url, Headers headers = {},
                                                              Seconds timeout = Seconds(30));
+  /// Completes the server side of the handshake on a socket a web server accepted.
+  static Awaitable<std::unique_ptr<WebsocketClient>> accept(asio::ip::tcp::socket socket);
 
   virtual Awaitable<void> send_text(std::string text) = 0;
   virtual Awaitable<void> send_binary(std::string data) = 0;

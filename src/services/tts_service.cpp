@@ -23,7 +23,9 @@ std::vector<std::string> SimpleTextAggregator::aggregate(const std::string& text
 std::string SimpleTextAggregator::flush() { return std::exchange(text_, {}); }
 
 TTSService::TTSService(json::object settings, TTSServiceOptions options, const char* type_name)
-    : AIService(std::move(settings), {.name = options.name}, type_name), options_(std::move(options)) {
+    : AIService(std::move(settings), {.name = options.name}, type_name),
+      options_(std::move(options)),
+      expression_formatter_([this] { return get_expression_adapter(); }, type_name) {
   register_event_handler("on_connected");
   register_event_handler("on_disconnected");
   register_event_handler("on_connection_error");
@@ -32,9 +34,15 @@ TTSService::TTSService(json::object settings, TTSServiceOptions options, const c
 
 TTSService::~TTSService() = default;
 
+std::shared_ptr<BaseExpressionAdapter> TTSService::get_expression_adapter() {
+  static const auto none = std::make_shared<BaseExpressionAdapter>();
+  return none;
+}
+
 std::shared_ptr<ServiceMetadataFrame> TTSService::service_metadata_frame() {
   auto f = std::make_shared<TTSMetadataFrame>();
   f->service_name = name();
+  if (options_.expressive) f->expression = expression_formatter_.capabilities();
   return f;
 }
 
@@ -105,6 +113,13 @@ std::shared_ptr<TTSService::AudioContext> TTSService::ensure_turn_context(bool a
 
 Awaitable<void> TTSService::speak_text(const std::string& text, const std::string& text_type, bool append_to_context) {
   auto prepared = trim(text);
+  std::string shown = text;
+  if (options_.expressive && expression_formatter_.capabilities()) {
+    // The service speaks the words in the markup it understands; clients are shown the words alone.
+    auto segments = expression_formatter_.parse(text);
+    shown = ExpressionFormatter::shown_text(segments);
+    prepared = expression_formatter_.format(segments);
+  }
   if (prepared.empty()) co_return;
   auto ctx = ensure_turn_context(append_to_context);
   auto context_id = ctx->id;
@@ -125,7 +140,7 @@ Awaitable<void> TTSService::speak_text(const std::string& text, const std::strin
   }
 
   if (options_.push_text_frames) {
-    auto t = std::make_shared<TTSTextFrame>(text, text_type);
+    auto t = std::make_shared<TTSTextFrame>(shown, text_type);
     t->context_id = context_id;
     t->will_be_spoken = true;
     t->append_to_context = append_to_context;
@@ -134,6 +149,7 @@ Awaitable<void> TTSService::speak_text(const std::string& text, const std::strin
 }
 
 Awaitable<void> TTSService::finish_turn() {
+  expression_formatter_.reset();
   if (!turn_context_id_) co_return;
   auto id = *std::exchange(turn_context_id_, std::nullopt);
   auto it = contexts_.find(id);
@@ -152,6 +168,7 @@ Awaitable<void> TTSService::handle_interruption() {
   output_queue_.clear();
   current_context_.reset();
   aggregator_.reset();
+  expression_formatter_.reset();
   turn_context_id_.reset();
   llm_turn_active_ = false;
   start_output_task();

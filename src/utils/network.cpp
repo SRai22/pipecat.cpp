@@ -357,6 +357,15 @@ Awaitable<void> ws_handshake(Ws& ws, const Url& u, const Headers& headers) {
 
 }  // namespace
 
+Awaitable<std::unique_ptr<WebsocketClient>> WebsocketClient::accept(asio::ip::tcp::socket socket) {
+  auto client = std::make_unique<WebsocketClientImpl<beast::tcp_stream>>(std::move(socket));
+  client->ws().set_option(websocket::stream_base::timeout::suggested(beast::role_type::server));
+  beast::error_code ec;
+  co_await client->ws().async_accept(asio::redirect_error(asio::use_awaitable, ec));
+  if (ec) throw ConnectionError("WebSocket handshake failed: " + ec.message());
+  co_return client;
+}
+
 Awaitable<std::unique_ptr<WebsocketClient>> WebsocketClient::connect(std::string url, Headers headers, Seconds timeout) {
   auto u = parse_url(url);
   auto ex = co_await asio::this_coro::executor;

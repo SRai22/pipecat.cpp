@@ -154,11 +154,12 @@ std::vector<std::pair<std::string, std::string>> AnthropicLLMService::request_he
   return h;
 }
 
-json::object AnthropicLLMService::build_request(const LLMContext& context, bool stream) const {
-  auto inv = invocation_params(context);
+json::object AnthropicLLMService::build_request(const LLMContext& context, bool stream,
+                                                const InferenceOptions& overrides) const {
+  auto inv = invocation_params(context, overrides.system_instruction);
   json::object req = anthropic_.settings;
   req["model"] = setting_string("model", anthropic_.model);
-  req["max_tokens"] = anthropic_.max_tokens;
+  req["max_tokens"] = overrides.max_tokens.value_or(anthropic_.max_tokens);
   req["stream"] = stream;
   req["messages"] = std::move(inv.messages);
   if (inv.system_instruction) req["system"] = *inv.system_instruction;
@@ -293,9 +294,10 @@ Awaitable<void> AnthropicLLMService::process_context(LLMContextPtr context) {
   co_await push_frame(std::make_shared<LLMFullResponseEndFrame>());
 }
 
-Awaitable<std::optional<std::string>> AnthropicLLMService::run_inference(const LLMContext& context) {
+Awaitable<std::optional<std::string>> AnthropicLLMService::run_inference(const LLMContext& context,
+                                                                         InferenceOptions options) {
   auto res = co_await HttpClient::request("POST", anthropic_.base_url + "/messages", request_headers(),
-                                          json::serialize(build_request(context, false)));
+                                          json::serialize(build_request(context, false, options)));
   auto v = json::parse(res.body).as_object();
   if (str_at(v, "stop_reason") == "refusal") co_return std::nullopt;
   std::string text;

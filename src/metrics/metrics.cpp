@@ -60,4 +60,12 @@ json::object TextAggregationMetricsData::to_json() const {
   return o;
 }
 
+json::object TurnMetricsData::to_json() const {
+  auto o = MetricsData::to_json();
+  o["is_complete"] = is_complete;
+  o["probability"] = probability;
+  o["e2e_processing_time_ms"] = e2e_processing_time_ms;
+  return o;
+}
+
 }  // namespace pipecat

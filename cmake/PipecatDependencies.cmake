@@ -74,6 +74,21 @@ if(PIPECAT_WITH_ONNXRUNTIME)
   target_compile_definitions(pipecat_deps INTERFACE PIPECAT_WITH_ONNXRUNTIME)
 endif()
 
+# miniaudio (local audio transport): a single public-domain header, fetched.
+option(PIPECAT_WITH_MINIAUDIO "Build the local audio transport" ON)
+set(PIPECAT_MINIAUDIO_VERSION "0.11.22" CACHE STRING "miniaudio release to fetch")
+if(PIPECAT_WITH_MINIAUDIO)
+  FetchContent_Declare(miniaudio
+    URL "https://raw.githubusercontent.com/mackron/miniaudio/${PIPECAT_MINIAUDIO_VERSION}/miniaudio.h"
+    DOWNLOAD_NO_EXTRACT TRUE)
+  FetchContent_MakeAvailable(miniaudio)
+  target_include_directories(pipecat_deps SYSTEM INTERFACE "${miniaudio_SOURCE_DIR}")
+  target_compile_definitions(pipecat_deps INTERFACE PIPECAT_WITH_MINIAUDIO)
+  if(NOT WIN32)
+    target_link_libraries(pipecat_deps INTERFACE ${CMAKE_DL_LIBS} m)
+  endif()
+endif()
+
 # Copies runtime DLLs next to an executable (Windows has no rpath).
 function(pipecat_copy_runtime_dlls target)
   if(WIN32 AND PIPECAT_WITH_ONNXRUNTIME)

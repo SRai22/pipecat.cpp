@@ -2,6 +2,7 @@
 
 #include <format>
 
+#include "pipecat/adapters/tts/services/elevenlabs_adapter.hpp"
 #include "pipecat/utils/string.hpp"
 
 namespace pipecat {
@@ -55,6 +56,13 @@ Awaitable<void> ElevenLabsTTSService::cancel(std::shared_ptr<CancelFrame> frame)
   co_await TTSService::cancel(frame);
   if (keepalive_task_) co_await cancel_task(std::exchange(keepalive_task_, nullptr));
   co_await ws_->disconnect();
+}
+
+std::shared_ptr<BaseExpressionAdapter> ElevenLabsTTSService::get_expression_adapter() {
+  static const auto audio_tags = std::make_shared<ElevenLabsAudioTagExpressionAdapter>();
+  auto model = setting_string("model", eleven_.model);
+  if (model.starts_with("eleven_v3") || model.starts_with("eleven_v4")) return audio_tags;
+  return TTSService::get_expression_adapter();
 }
 
 Awaitable<void> ElevenLabsTTSService::run_tts(const std::string& text, const std::string& context_id) {

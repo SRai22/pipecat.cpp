@@ -1,6 +1,7 @@
 #include "pipecat/turns/user_turn_strategies.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <sstream>
 
 namespace pipecat {
@@ -28,8 +29,17 @@ Awaitable<void> BaseUserTurnStartStrategy::trigger_reset_aggregation() {
   if (listener_) co_await listener_->on_reset_aggregation(this);
 }
 
-Awaitable<void> BaseUserTurnStopStrategy::report_user_turn_stopped(bool enable_user_speaking_frames) {
-  if (listener_) co_await listener_->on_user_turn_stopped(this, {enable_user_speaking_frames});
+Awaitable<void> BaseUserTurnStopStrategy::report_user_turn_stopped(bool enable_user_speaking_frames,
+                                                                   bool confirms_speculation) {
+  if (listener_) co_await listener_->on_user_turn_stopped(this, {enable_user_speaking_frames, confirms_speculation});
+}
+
+Awaitable<void> BaseUserTurnStopStrategy::start_user_turn_speculation(UserTurnSpeculation speculation) {
+  if (listener_) co_await listener_->on_user_turn_speculation_started(this, std::move(speculation));
+}
+
+Awaitable<void> BaseUserTurnStopStrategy::cancel_user_turn_speculation() {
+  if (listener_) co_await listener_->on_user_turn_speculation_cancelled(this);
 }
 
 //
@@ -180,6 +190,141 @@ Awaitable<void> SpeechTimeoutUserTurnStopStrategy::cancel_all_tasks() {
 }
 
 //
+// TurnAnalyzerUserTurnStopStrategy
+//
+
+Awaitable<void> TurnAnalyzerUserTurnStopStrategy::setup(const FrameProcessorSetup& setup) {
+  co_await BaseUserTurnStrategy::setup(setup);
+  analyzer_->set_sample_rate(setup.audio_in_sample_rate);
+}
+
+Awaitable<void> TurnAnalyzerUserTurnStopStrategy::handle_user_turn_started() {
+  // Whether the user is speaking belongs to the user, not the turn; VAD reports transitions only.
+  text_.clear();
+  co_await discard_pending_end_of_turn();
+}
+
+Awaitable<void> TurnAnalyzerUserTurnStopStrategy::handle_user_turn_stopped() {
+  text_.clear();
+  co_await discard_pending_end_of_turn();
+  // Drop buffered speech so a stale silence timer can't fire a phantom end of turn.
+  analyzer_->clear();
+}
+
+Awaitable<void> TurnAnalyzerUserTurnStopStrategy::discard_pending_end_of_turn() {
+  turn_complete_ = false;
+  transcript_finalized_ = false;
+  timeout_expired_ = false;
+  vad_stopped_ = false;
+  co_await cancel_timeout();
+}
+
+Awaitable<void> TurnAnalyzerUserTurnStopStrategy::cancel_timeout() {
+  if (timeout_task_) co_await cancel_task(std::exchange(timeout_task_, nullptr));
+}
+
+Awaitable<void> TurnAnalyzerUserTurnStopStrategy::cleanup() {
+  co_await BaseUserTurnStopStrategy::cleanup();
+  co_await analyzer_->cleanup();
+  co_await cancel_timeout();
+}
+
+Awaitable<void> TurnAnalyzerUserTurnStopStrategy::process_frame(FramePtr frame) {
+  if (auto* m = frame_cast<STTMetadataFrame>(frame)) {
+    stt_timeout_ = m->ttfs_p99_latency;
+  } else if (auto* started = frame_cast<VADUserStartedSpeakingFrame>(frame)) {
+    analyzer_->update_vad_start_secs(started->start_secs);
+    vad_user_speaking_ = true;
+    co_await discard_pending_end_of_turn();
+  } else if (auto* stopped = frame_cast<VADUserStoppedSpeakingFrame>(frame)) {
+    co_await handle_vad_stopped(*stopped);
+  } else if (auto* audio = frame_cast<InputAudioRawFrame>(frame)) {
+    co_await handle_input_audio(*audio);
+  } else if (auto* t = frame_cast<TranscriptionFrame>(frame)) {
+    co_await handle_transcription(*t);
+  } else if (is<InterimTranscriptionFrame>(frame)) {
+    // More transcription is on the way, so an earlier final no longer covers it all.
+    transcript_finalized_ = false;
+  }
+}
+
+Awaitable<void> TurnAnalyzerUserTurnStopStrategy::push_prediction(MetricsDataPtr metrics) {
+  if (!metrics) co_return;
+  // Built first: GCC 13 crashes on a braced list building a vector as a coroutine argument.
+  std::vector<MetricsDataPtr> data;
+  data.push_back(std::move(metrics));
+  co_await push_frame(std::make_shared<MetricsFrame>(std::move(data)));
+}
+
+Awaitable<void> TurnAnalyzerUserTurnStopStrategy::handle_input_audio(const InputAudioRawFrame& frame) {
+  // A silence timeout inside the analyzer completes the turn without a model run.
+  if (analyzer_->append_audio(frame.audio, vad_user_speaking_) != EndOfTurnState::Complete) co_return;
+  auto [state, metrics] = co_await analyzer_->analyze_end_of_turn();
+  co_await push_prediction(std::move(metrics));
+  turn_complete_ = true;
+  co_await maybe_report_user_turn_stopped();
+}
+
+Awaitable<void> TurnAnalyzerUserTurnStopStrategy::handle_vad_stopped(const VADUserStoppedSpeakingFrame& frame) {
+  vad_user_speaking_ = false;
+  stop_secs_ = frame.stop_secs;
+  vad_stopped_ = true;
+  // The STT latency budget runs from when the user actually stopped, which VAD
+  // reports stop_secs later; an absolute deadline keeps the wait fixed however
+  // long the model takes.
+  double stt_deadline = frame.timestamp - frame.stop_secs + stt_timeout_;
+  auto [state, metrics] = co_await analyzer_->analyze_end_of_turn();
+  co_await push_prediction(std::move(metrics));
+  turn_complete_ = state == EndOfTurnState::Complete;
+  co_await cancel_timeout();
+  timeout_expired_ = false;
+  timeout_task_ = create_task(timeout_handler(std::max(0.0, stt_deadline - unix_time())), "turn_analyzer_timeout");
+  // A finalized transcript may have arrived while the model ran.
+  co_await maybe_report_user_turn_stopped();
+}
+
+Awaitable<void> TurnAnalyzerUserTurnStopStrategy::handle_transcription(const TranscriptionFrame& frame) {
+  text_ = frame.text;
+  if (frame.finalized) {
+    transcript_finalized_ = true;
+    co_await maybe_report_user_turn_stopped();
+  } else if (timeout_expired_ && turn_complete_) {
+    // The transcript was slower than the STT budget: the turn can stop now.
+    co_await report_user_turn_stopped();
+    co_return;
+  }
+  // A transcript with no VAD stop at all: wait for inactivity, assuming the turn is complete.
+  if (!vad_user_speaking_ && !vad_stopped_) {
+    co_await cancel_timeout();
+    turn_complete_ = true;
+    timeout_task_ = create_task(timeout_handler(std::max(0.0, stt_timeout_ - stop_secs_)), "turn_analyzer_timeout");
+  }
+}
+
+Awaitable<void> TurnAnalyzerUserTurnStopStrategy::timeout_handler(double timeout) {
+  co_await sleep(Seconds(timeout));
+  timeout_task_ = nullptr;
+  timeout_expired_ = true;
+  co_await maybe_report_user_turn_stopped();
+}
+
+Awaitable<void> TurnAnalyzerUserTurnStopStrategy::maybe_report_user_turn_stopped() {
+  if (!turn_complete_) co_return;
+  if (!wait_for_transcript_) {
+    co_await cancel_timeout();
+    co_await report_user_turn_stopped();
+    co_return;
+  }
+  if (text_.empty()) co_return;
+  if (transcript_finalized_) {
+    co_await cancel_timeout();
+    co_await report_user_turn_stopped();
+  } else if (!timeout_task_) {
+    co_await report_user_turn_stopped();
+  }
+}
+
+//
 // ExternalUserTurnStopStrategy
 //
 
@@ -252,6 +397,124 @@ Awaitable<void> ExternalUserTurnStopStrategy::report() {
 }
 
 //
+// Eager end of turn
+//
+
+std::string NormalizedMatch::normalize(const std::string& text) {
+  std::string out;
+  bool space = false;
+  auto byte = [&](size_t i) { return i < text.size() ? static_cast<unsigned char>(text[i]) : 0; };
+  for (size_t i = 0; i < text.size(); ++i) {
+    unsigned char c = byte(i);
+    // Apostrophes are dropped, so "it's" matches "its": ' and the UTF-8 forms of U+2019 and U+02BC.
+    if (c == 0x27) continue;
+    if (c == 0xE2 && byte(i + 1) == 0x80 && byte(i + 2) == 0x99) {
+      i += 2;
+      continue;
+    }
+    if (c == 0xCA && byte(i + 1) == 0xBC) {
+      ++i;
+      continue;
+    }
+    if (std::isalnum(c) || c >= 0x80) {
+      if (space && !out.empty()) out += ' ';
+      space = false;
+      out += static_cast<char>(c >= 0x80 ? c : std::tolower(c));
+    } else {
+      space = true;  // Punctuation and whitespace collapse to one space.
+    }
+  }
+  return out;
+}
+
+bool NormalizedMatch::matches(const std::string& eager, const std::string& final) const {
+  return normalize(eager) == normalize(final);
+}
+
+Awaitable<void> EagerUserTurnStopStrategy::process_frame(FramePtr frame) {
+  if (auto* eager = frame_cast<EagerTranscriptionFrame>(frame)) {
+    co_await speculate(*eager);
+  } else if (is<UserTurnResponseCancelFrame>(frame)) {
+    // The service withdrew its prediction; its frame reaches every consumer on its own.
+    co_await take_speculation();
+    confirmed_.reset();
+  } else if (is_any<VADUserStartedSpeakingFrame, UserStartedSpeakingFrame, ProposedUserStartedSpeakingFrame>(frame)) {
+    // Speech voids the turn's answer, and the confirmation of the speculation that gave it.
+    confirmed_.reset();
+  }
+  co_await ExternalUserTurnStopStrategy::process_frame(frame);
+}
+
+Awaitable<void> EagerUserTurnStopStrategy::cleanup() {
+  co_await ExternalUserTurnStopStrategy::cleanup();
+  if (speculation_timeout_task_) co_await cancel_task(std::exchange(speculation_timeout_task_, nullptr));
+}
+
+Awaitable<void> EagerUserTurnStopStrategy::report_user_turn_stopped(bool enable_user_speaking_frames,
+                                                                    bool confirms_speculation) {
+  auto speculation = co_await take_speculation();
+  if (!speculation) speculation = confirmed_;
+  if (!speculation) {
+    co_await BaseUserTurnStopStrategy::report_user_turn_stopped(enable_user_speaking_frames, confirms_speculation);
+    co_return;
+  }
+  if (match_policy_->matches(speculation->text, text_)) {
+    logger::debug("{}: eager end of turn held, keeping the speculative response", name());
+    confirmed_ = speculation;
+    // Inference already ran on the eager transcript; the UserStoppedSpeakingFrame this turn
+    // end emits releases the response, and the flag stops a second inference.
+    co_await BaseUserTurnStopStrategy::report_user_turn_stopped(enable_user_speaking_frames, true);
+    co_return;
+  }
+  logger::debug("{}: eager end of turn missed, discarding the speculative response (eager: [{}], committed: [{}])",
+                name(), speculation->text, text_);
+  confirmed_.reset();
+  co_await cancel_user_turn_speculation();
+  // The committed transcript needs an inference of its own, which the controller runs.
+  co_await BaseUserTurnStopStrategy::report_user_turn_stopped(enable_user_speaking_frames, false);
+}
+
+Awaitable<void> EagerUserTurnStopStrategy::reset() {
+  auto speculation = co_await take_speculation();
+  confirmed_.reset();
+  co_await ExternalUserTurnStopStrategy::reset();
+  if (speculation) {
+    // The turn ended without resolving the speculation (stop watchdog, interruption, session
+    // end); nothing else would withdraw it.
+    logger::debug("{}: turn ended unresolved, discarding the speculative response", name());
+    co_await cancel_user_turn_speculation();
+  }
+}
+
+Awaitable<void> EagerUserTurnStopStrategy::speculate(const EagerTranscriptionFrame& frame) {
+  // Segments committed earlier in this turn are part of what the LLM sees, so of what the
+  // committed transcript is compared to.
+  UserTurnSpeculation speculation{text_ + frame.text};
+  speculation_ = speculation;
+  confirmed_.reset();
+  if (speculation_timeout_task_) co_await cancel_task(std::exchange(speculation_timeout_task_, nullptr));
+  speculation_timeout_task_ = create_task(speculation_timeout_handler(++speculation_id_), "speculation_timeout");
+  logger::debug("{}: speculating on eager end of turn: [{}]", name(), speculation.text);
+  co_await start_user_turn_speculation(speculation);
+}
+
+Awaitable<void> EagerUserTurnStopStrategy::speculation_timeout_handler(uint64_t id) {
+  co_await sleep(Seconds(speculation_timeout_));
+  speculation_timeout_task_ = nullptr;
+  if (!speculation_ || id != speculation_id_) co_return;
+  logger::debug("{}: eager end of turn unresolved after {}s, discarding the speculative response", name(),
+                speculation_timeout_);
+  speculation_.reset();
+  co_await cancel_user_turn_speculation();
+}
+
+Awaitable<std::optional<UserTurnSpeculation>> EagerUserTurnStopStrategy::take_speculation() {
+  auto speculation = std::exchange(speculation_, std::nullopt);
+  if (speculation_timeout_task_) co_await cancel_task(std::exchange(speculation_timeout_task_, nullptr));
+  co_return speculation;
+}
+
+//
 // Containers
 //
 
@@ -259,6 +522,14 @@ void UserTurnStrategies::apply_defaults() {
   if (start.empty())
     start = {std::make_shared<VADUserTurnStartStrategy>(), std::make_shared<TranscriptionUserTurnStartStrategy>()};
   if (stop.empty()) stop = {std::make_shared<SpeechTimeoutUserTurnStopStrategy>()};
+}
+
+UserTurnStrategies eager_user_turn_strategies(std::shared_ptr<EagerMatchPolicy> match_policy,
+                                              double speculation_timeout, bool enable_interruptions) {
+  UserTurnStrategies s;
+  s.start = {std::make_shared<ExternalUserTurnStartStrategy>(enable_interruptions)};
+  s.stop = {std::make_shared<EagerUserTurnStopStrategy>(std::move(match_policy), speculation_timeout)};
+  return s;
 }
 
 UserTurnStrategies external_user_turn_strategies(bool enable_interruptions) {

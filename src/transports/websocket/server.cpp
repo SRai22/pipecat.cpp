@@ -3,9 +3,8 @@
 #include <boost/beast/core.hpp>
 #include <boost/beast/websocket.hpp>
 
-#include <cstring>
-
 #include "pipecat/clocks/clocks.hpp"
+#include "pipecat/transports/websocket/connection.hpp"
 
 namespace pipecat {
 
@@ -14,25 +13,6 @@ namespace websocket = beast::websocket;
 using tcp = asio::ip::tcp;
 
 namespace {
-
-std::string wav_header(size_t data_size, int sample_rate, int channels) {
-  std::string h(44, '\0');
-  auto put32 = [&](size_t off, uint32_t v) { std::memcpy(h.data() + off, &v, 4); };
-  auto put16 = [&](size_t off, uint16_t v) { std::memcpy(h.data() + off, &v, 2); };
-  std::memcpy(h.data(), "RIFF", 4);
-  put32(4, static_cast<uint32_t>(36 + data_size));
-  std::memcpy(h.data() + 8, "WAVEfmt ", 8);
-  put32(16, 16);
-  put16(20, 1);
-  put16(22, static_cast<uint16_t>(channels));
-  put32(24, static_cast<uint32_t>(sample_rate));
-  put32(28, static_cast<uint32_t>(sample_rate * channels * 2));
-  put16(32, static_cast<uint16_t>(channels * 2));
-  put16(34, 16);
-  std::memcpy(h.data() + 36, "data", 4);
-  put32(40, static_cast<uint32_t>(data_size));
-  return h;
-}
 
 double now_secs() { return monotonic_ns() / 1e9; }
 

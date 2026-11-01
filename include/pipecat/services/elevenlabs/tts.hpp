@@ -32,6 +32,8 @@ class ElevenLabsTTSService : public TTSService {
   Awaitable<void> stop(std::shared_ptr<EndFrame> frame) override;
   Awaitable<void> cancel(std::shared_ptr<CancelFrame> frame) override;
   Awaitable<void> run_tts(const std::string& text, const std::string& context_id) override;
+  /// Audio tags on Eleven v3 and v4, otherwise none.
+  std::shared_ptr<BaseExpressionAdapter> get_expression_adapter() override;
   Awaitable<void> flush_audio(const std::string& context_id) override;
   Awaitable<void> on_audio_context_interrupted(const std::string& context_id) override;
 

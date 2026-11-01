@@ -8,6 +8,8 @@
 #include <string>
 #include <variant>
 
+#include "pipecat/adapters/tts/base_expression_adapter.hpp"
+#include "pipecat/expressive/formatter.hpp"
 #include "pipecat/services/ai_service.hpp"
 
 namespace pipecat {
@@ -36,6 +38,10 @@ struct TTSServiceOptions {
   bool push_text_frames = true;
   /// Idle time after which a streaming context is considered finished.
   double stop_frame_timeout_s = 3.0;
+  /// Expressive conversation: perform the expression tags (`<<warm>>`, `[[laugh]]`, `^^word^^`) the
+  /// LLM writes, as far as the service's expression adapter allows, and tell the LLM which tags to
+  /// write. Off by default: tags are then spoken as written.
+  bool expressive = false;
 };
 
 /// Base class for TTS services.
@@ -62,6 +68,10 @@ class TTSService : public AIService {
   Awaitable<void> start(std::shared_ptr<StartFrame> frame) override;
   Awaitable<void> cleanup() override;
   Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override;
+
+  /// How this service performs expression tags. The default performs none; a service with
+  /// expressive models overrides it, choosing by model or voice.
+  virtual std::shared_ptr<BaseExpressionAdapter> get_expression_adapter();
 
   /// Synthesizes `text` into the audio context `context_id`.
   virtual Awaitable<void> run_tts(const std::string& text, const std::string& context_id) = 0;
@@ -108,6 +118,7 @@ class TTSService : public AIService {
   void start_output_task();
   Awaitable<void> wait_output_drained();
 
+  ExpressionFormatter expression_formatter_;
   SimpleTextAggregator aggregator_;
   std::optional<std::string> turn_context_id_;
   bool llm_turn_active_ = false;  ///< Between LLMFullResponseStart and End.

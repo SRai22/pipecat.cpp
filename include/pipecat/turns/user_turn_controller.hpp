@@ -21,7 +21,10 @@ class UserTurnControllerListener {
   virtual Awaitable<void> on_controller_push_frame(FramePtr frame, FrameDirection direction) = 0;
   virtual Awaitable<void> on_controller_broadcast_frame(std::function<FramePtr()> make) = 0;
   virtual Awaitable<void> on_user_turn_started(BaseUserTurnStartStrategy* strategy, UserTurnStartedParams params) = 0;
-  virtual Awaitable<void> on_user_turn_inference_triggered(BaseUserTurnStopStrategy* strategy) = 0;
+  /// `speculation` is set when the inference runs for a turn that hasn't ended yet.
+  virtual Awaitable<void> on_user_turn_inference_triggered(BaseUserTurnStopStrategy* strategy,
+                                                           std::optional<UserTurnSpeculation> speculation) = 0;
+  virtual Awaitable<void> on_user_turn_speculation_cancelled() = 0;
   virtual Awaitable<void> on_user_turn_stopped(BaseUserTurnStopStrategy* strategy, UserTurnStoppedParams params) = 0;
   virtual Awaitable<void> on_user_turn_resumed(UserTurnResumedParams params) = 0;
   virtual Awaitable<void> on_user_turn_stop_timeout() = 0;
@@ -61,13 +64,18 @@ class UserTurnController : public BaseObject, public UserTurnStrategyListener {
   Awaitable<void> on_user_turn_started(BaseUserTurnStartStrategy* strategy, UserTurnStartedParams params) override;
   Awaitable<void> on_reset_aggregation(BaseUserTurnStartStrategy* strategy) override;
   Awaitable<void> on_user_turn_stopped(BaseUserTurnStopStrategy* strategy, UserTurnStoppedParams params) override;
+  Awaitable<void> on_user_turn_speculation_started(BaseUserTurnStopStrategy* strategy,
+                                                   UserTurnSpeculation speculation) override;
+  Awaitable<void> on_user_turn_speculation_cancelled(BaseUserTurnStopStrategy* strategy) override;
 
  private:
   Awaitable<void> setup_strategies();
   Awaitable<void> cleanup_strategies();
   Awaitable<void> handle_speech_started();
   Awaitable<void> trigger_user_turn_start(BaseUserTurnStartStrategy* strategy, UserTurnStartedParams params);
-  Awaitable<void> trigger_inference(BaseUserTurnStopStrategy* strategy);
+  Awaitable<void> trigger_inference(BaseUserTurnStopStrategy* strategy,
+                                    std::optional<UserTurnSpeculation> speculation = std::nullopt);
+  Awaitable<void> handle_user_turn_response_cancel();
   Awaitable<void> trigger_user_turn_stop(BaseUserTurnStopStrategy* strategy, UserTurnStoppedParams params);
   Awaitable<void> end_user_turn_if_decided();
   bool stop_decided() const;
@@ -83,7 +91,10 @@ class UserTurnController : public BaseObject, public UserTurnStrategyListener {
 
   bool user_turn_ = false;
   bool user_speaking_ = false;
-  bool inference_triggered_ = false;
+  /// The turn's inference: none yet, run for a decided turn, or run speculatively for an open one.
+  enum class Inference { None, Triggered, Speculative };
+  Inference inference_ = Inference::None;
+  bool inference_triggered() const { return inference_ != Inference::None; }
   bool enable_interruptions_ = true;
   std::vector<std::pair<BaseUserTurnStartStrategy*, UserTurnStartedParams>> start_decisions_;
   std::vector<std::pair<BaseUserTurnStopStrategy*, UserTurnStoppedParams>> stop_decisions_;

@@ -4,6 +4,7 @@
 #include <set>
 
 #include "pipecat/pipeline/worker.hpp"
+#include "pipecat/utils/string.hpp"
 
 namespace pipecat {
 
@@ -40,7 +41,7 @@ bool LLMService::has_function(const std::string& function_name) const {
   return functions_.contains(function_name) || functions_.contains("");
 }
 
-Awaitable<std::optional<std::string>> LLMService::run_inference(const LLMContext&) {
+Awaitable<std::optional<std::string>> LLMService::run_inference(const LLMContext&, InferenceOptions) {
   throw std::runtime_error(name() + ": run_inference is not supported");
   co_return std::nullopt;
 }
@@ -51,16 +52,43 @@ std::shared_ptr<ServiceMetadataFrame> LLMService::service_metadata_frame() {
   return f;
 }
 
-LLMInvocationParams LLMService::invocation_params(const LLMContext& context) const {
-  return adapter_->get_llm_invocation_params(context, options_.system_instruction);
+std::optional<std::string> LLMService::composed_system_instruction() const {
+  if (!expression_instruction_) return options_.system_instruction;
+  if (!options_.system_instruction || options_.system_instruction->empty()) return expression_instruction_;
+  return *options_.system_instruction + "\n\n" + *expression_instruction_;
+}
+
+void LLMService::handle_tts_metadata(const TTSMetadataFrame& frame) {
+  auto& policy = *options_.expression_policy;
+  if (auto warning = expression_policy_warning(frame.expression, policy)) logger::warning("{}: {}", name(), *warning);
+  expression_instruction_ = expression_instructions(frame.expression, policy);
+}
+
+LLMInvocationParams LLMService::invocation_params(const LLMContext& context,
+                                                  const std::optional<std::string>& system_override) const {
+  return adapter_->get_llm_invocation_params(context, system_override ? system_override : composed_system_instruction());
 }
 
 Awaitable<void> LLMService::process_frame(FramePtr frame, FrameDirection direction) {
   co_await AIService::process_frame(frame, direction);
 
+  if (auto* tts_metadata = frame_cast<TTSMetadataFrame>(frame); tts_metadata && options_.expression_policy)
+    handle_tts_metadata(*tts_metadata);
+
   if (is<InterruptionFrame>(frame)) {
     co_await cancel_function_call_tasks([](const RunnerItem& r) { return r.item.cancel_on_interruption; },
                                         "interruption", false);
+    co_await push_frame(frame, direction);
+  } else if (auto request = frame_ptr_cast<LLMContextSummaryRequestFrame>(frame)) {
+    logger::debug("{}: Processing summarization request {}", name(), request->request_id);
+    // A background task, so the summary doesn't block the pipeline.
+    if (summary_task_) co_await cancel_task(std::exchange(summary_task_, nullptr));
+    summary_task_ = create_task(generate_summary_task(request), "summary");
+  } else if (is<UserTurnResponseCancelFrame>(frame)) {
+    co_await handle_user_turn_response_cancel();
+    co_await push_frame(frame, direction);
+  } else if (is<UserTurnResponseCancelFrame>(frame)) {
+    co_await handle_user_turn_response_cancel();
     co_await push_frame(frame, direction);
   } else if (auto* c = frame_cast<LLMConfigureOutputFrame>(frame)) {
     skip_tts_ = c->skip_tts;
@@ -83,6 +111,8 @@ Awaitable<void> LLMService::process_frame(FramePtr frame, FrameDirection directi
 
 Awaitable<void> LLMService::handle_context_frame(std::shared_ptr<LLMContextFrame> frame) {
   if (!frame->context) co_return;
+  // Before the subclass starts the completion, so the gate knows what this inference answers.
+  speculation_gate_.begin_speculation(frame->speculation);
   sync_registered_tool_handlers(frame->context->tools());
   co_await process_context(frame->context);
 }
@@ -109,7 +139,64 @@ Awaitable<void> LLMService::push_frame(FramePtr frame, FrameDirection direction)
     if (auto* s = frame_cast<LLMFullResponseStartFrame>(frame)) s->skip_tts = skip_tts_;
     if (auto* e = frame_cast<LLMFullResponseEndFrame>(frame)) e->skip_tts = skip_tts_;
   }
-  co_await AIService::push_frame(frame, direction);
+  // The gate decides synchronously, so its verdict can't be torn by another task
+  // pushing at the same time; what it returns is pushed past it.
+  for (auto& [gated, gated_direction] : speculation_gate_.process(frame, direction))
+    co_await AIService::push_frame(gated, gated_direction);
+}
+
+Awaitable<std::pair<std::string, int>> LLMService::generate_summary(const LLMContextSummaryRequestFrame& frame) {
+  auto selected = context_summarization::get_messages_to_summarize(*frame.context, frame.min_messages_to_keep);
+  if (selected.messages.empty()) throw std::runtime_error("No messages to summarize");
+  logger::debug("{}: Generating summary for {} messages (index 0 to {}), target_context_tokens={}", name(),
+                selected.messages.size(), selected.last_summarized_index, frame.target_context_tokens);
+  LLMContext summary_context(json::array{json::object{
+      {"role", "user"},
+      {"content", "Conversation history:\n" + context_summarization::format_messages_for_summary(selected.messages)}}});
+  auto text = co_await run_inference(summary_context, {frame.target_context_tokens, frame.summarization_prompt});
+  if (!text || trim(*text).empty()) throw std::runtime_error("LLM returned empty summary");
+  auto summary = trim(*text);
+  logger::info("{}: Generated summary of {} characters for {} messages", name(), summary.size(),
+               selected.messages.size());
+  co_return std::make_pair(summary, selected.last_summarized_index);
+}
+
+Awaitable<void> LLMService::generate_summary_task(std::shared_ptr<LLMContextSummaryRequestFrame> frame) {
+  std::string summary;
+  int last_index = -1;
+  std::optional<std::string> error;
+  double timeout = frame->summarization_timeout.value_or(DEFAULT_SUMMARIZATION_TIMEOUT);
+  std::exception_ptr failure;
+  try {
+    std::tie(summary, last_index) = co_await wait_for(generate_summary(*frame), Seconds(timeout));
+  } catch (const TimeoutError&) {
+    error = std::format("Context summarization timed out after {}s", timeout);
+  } catch (...) {
+    failure = std::current_exception();
+  }
+  if (failure) {
+    if (is_cancellation(failure)) std::rethrow_exception(failure);
+    error = "Error generating context summary: " + exception_message(failure);
+  }
+  if (error) co_await push_error(*error, failure);
+  co_await broadcast_frame([&]() -> FramePtr {
+    auto f = std::make_shared<LLMContextSummaryResultFrame>();
+    f->request_id = frame->request_id;
+    f->summary = summary;
+    f->last_summarized_index = last_index;
+    f->error = error;
+    return f;
+  });
+  summary_task_ = nullptr;
+}
+
+Awaitable<void> LLMService::handle_user_turn_response_cancel() {
+  // Runs before the frame reaches the gate, which is what clears the speculation.
+  if (!speculation_gate_.is_speculating()) co_return;
+  logger::debug("{}: eager end of turn withdrawn, stopping the speculative inference", name());
+  // Unlike an interruption this leaves the turn open: the bot never spoke.
+  co_await start_interruption();
+  co_await stop_all_metrics();
 }
 
 Awaitable<void> LLMService::push_llm_text(const std::string& text) {
@@ -121,10 +208,20 @@ Awaitable<void> LLMService::cleanup() {
   for (auto& [_, entry] : std::map(function_call_tasks_)) co_await cancel_task(entry.first);
   function_call_tasks_.clear();
   if (sequential_runner_task_) co_await cancel_task(std::exchange(sequential_runner_task_, nullptr));
+  if (summary_task_) co_await cancel_task(std::exchange(summary_task_, nullptr));
 }
 
 Awaitable<void> LLMService::run_function_calls(std::vector<FunctionCallFromLLM> function_calls) {
   if (function_calls.empty()) co_return;
+
+  if (speculation_gate_.is_speculating()) {
+    // Tools run inside the service, so no downstream gate can undo their side effects
+    // if the speculation is discarded. Withdraw it; the inference for the committed
+    // transcript runs the call.
+    logger::debug("{}: speculative inference wants a tool call, cancelling it", name());
+    co_await broadcast_frame<UserTurnResponseCancelFrame>();
+    co_return;
+  }
 
   co_await call_event_handler("on_function_calls_started", function_calls);
   co_await broadcast_frame([&]() -> FramePtr {

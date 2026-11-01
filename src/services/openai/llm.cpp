@@ -46,8 +46,9 @@ std::vector<std::pair<std::string, std::string>> OpenAILLMService::request_heade
   return h;
 }
 
-json::object OpenAILLMService::build_chat_completion_params(const LLMContext& context) const {
-  auto inv = invocation_params(context);
+json::object OpenAILLMService::build_chat_completion_params(const LLMContext& context,
+                                                            const InferenceOptions& overrides) const {
+  auto inv = invocation_params(context, overrides.system_instruction);
   json::object params;
   for (auto& [k, v] : settings_) params[k] = v;
   params["stream"] = true;
@@ -55,6 +56,7 @@ json::object OpenAILLMService::build_chat_completion_params(const LLMContext& co
   params["messages"] = std::move(inv.messages);
   if (!inv.tools.empty()) params["tools"] = std::move(inv.tools);
   if (!inv.tool_choice.is_null()) params["tool_choice"] = inv.tool_choice;
+  if (overrides.max_tokens) params["max_tokens"] = *overrides.max_tokens;
   return params;
 }
 
@@ -139,8 +141,9 @@ Awaitable<void> OpenAILLMService::process_context(LLMContextPtr context) {
   co_await push_frame(std::make_shared<LLMFullResponseEndFrame>());
 }
 
-Awaitable<std::optional<std::string>> OpenAILLMService::run_inference(const LLMContext& context) {
-  auto params = build_chat_completion_params(context);
+Awaitable<std::optional<std::string>> OpenAILLMService::run_inference(const LLMContext& context,
+                                                                      InferenceOptions options) {
+  auto params = build_chat_completion_params(context, options);
   params["stream"] = false;
   params.erase("stream_options");
   auto res = co_await HttpClient::request("POST", openai_options_.base_url + "/chat/completions", request_headers(),

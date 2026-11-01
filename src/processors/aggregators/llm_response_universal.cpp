@@ -44,6 +44,8 @@ LLMUserAggregator::LLMUserAggregator(LLMContextPtr context, LLMUserAggregatorPar
   register_event_handler("on_user_turn_stop_timeout");
   register_event_handler("on_user_turn_idle");
   register_event_handler("on_user_turn_message_added");
+  register_event_handler("on_user_mute_started");
+  register_event_handler("on_user_mute_stopped");
 }
 
 LLMUserAggregator::~LLMUserAggregator() = default;
@@ -52,6 +54,7 @@ Awaitable<void> LLMUserAggregator::setup(const FrameProcessorSetup& setup) {
   co_await LLMContextAggregator::setup(setup);
   if (params_.vad_analyzer) params_.vad_analyzer->set_sample_rate(setup.audio_in_sample_rate);
   co_await controller_->setup(setup);
+  for (auto& s : params_.user_mute_strategies) co_await s->setup(setup);
 }
 
 Awaitable<void> LLMUserAggregator::cleanup() {
@@ -84,6 +87,8 @@ Awaitable<void> LLMUserAggregator::stop_controllers() {
 
 Awaitable<void> LLMUserAggregator::process_frame(FramePtr frame, FrameDirection direction) {
   co_await LLMContextAggregator::process_frame(frame, direction);
+
+  if (co_await maybe_mute_frame(frame)) co_return;
 
   if (is<StartFrame>(frame)) {
     co_await push_frame(frame, direction);
@@ -144,6 +149,12 @@ Awaitable<void> LLMUserAggregator::process_frame(FramePtr frame, FrameDirection 
   }
   co_await controller_->process_frame(frame);
 
+  if (auto* started = frame_cast<FunctionCallsStartedFrame>(frame)) {
+    function_calls_in_progress_ += static_cast<int>(started->function_calls.size());
+  } else if (is_any<FunctionCallResultFrame, FunctionCallCancelFrame>(frame)) {
+    function_calls_in_progress_ = std::max(0, function_calls_in_progress_ - 1);
+  }
+
   if (is_any<UserStartedSpeakingFrame, BotStartedSpeakingFrame, TranscriptionFrame>(frame)) {
     waiting_for_user_ = false;
     user_activity_event_.set();
@@ -203,6 +214,35 @@ Awaitable<void> LLMUserAggregator::user_idle_handler() {
   }
 }
 
+Awaitable<bool> LLMUserAggregator::maybe_mute_frame(const FramePtr& frame) {
+  // Lifecycle frames are never muted and never change the mute state, so a
+  // mute broadcast can't reach downstream processors before StartFrame does.
+  if (is_any<StartFrame, EndFrame, CancelFrame>(frame)) co_return false;
+
+  bool mute_frame =
+      user_is_muted_ &&
+      is_any<InterruptionFrame, VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame,
+             ProposedUserStartedSpeakingFrame, ProposedUserStoppedSpeakingFrame, UserStartedSpeakingFrame,
+             UserStoppedSpeakingFrame, InputAudioRawFrame, InterimTranscriptionFrame, TranscriptionFrame,
+             EagerTranscriptionFrame, UserBackchannelFrame>(frame);
+
+  bool mute_next = false;
+  for (auto& s : params_.user_mute_strategies) mute_next |= co_await s->process_frame(frame);
+
+  if (mute_next != user_is_muted_) {
+    logger::debug("{}: user is now {}", name(), mute_next ? "muted" : "unmuted");
+    user_is_muted_ = mute_next;
+    if (user_is_muted_) {
+      co_await call_event_handler("on_user_mute_started");
+      co_await broadcast_frame<UserMuteStartedFrame>();
+    } else {
+      co_await call_event_handler("on_user_mute_stopped");
+      co_await broadcast_frame<UserMuteStoppedFrame>();
+    }
+  }
+  co_return mute_frame;
+}
+
 Awaitable<void> LLMUserAggregator::queued_broadcast_frame(std::function<FramePtr()> make) {
   // Queued to ourselves so it goes through process_frame (and the turn
   // controller) and on downstream; the upstream copy is pushed directly.
@@ -219,7 +259,15 @@ Awaitable<void> LLMUserAggregator::reset() { co_await LLMContextAggregator::rese
 Awaitable<std::string> LLMUserAggregator::push_aggregation() { co_return co_await push_aggregation_impl(true); }
 
 Awaitable<std::string> LLMUserAggregator::push_aggregation_impl(bool run_llm) {
-  if (aggregation_.empty()) co_return std::string();
+  if (aggregation_.empty()) {
+    // The user spoke again and said nothing new, voiding the answer to the words already
+    // written: recover it like an empty turn that interrupted the bot.
+    if (run_llm && user_turn_answer_voided_) {
+      user_turn_answer_voided_ = false;
+      co_await maybe_recover_empty_user_turn(true, true);
+    }
+    co_return std::string();
+  }
   auto aggregation = aggregation_string();
   co_await reset();
   context_->add_message({{"role", role_}, {"content", aggregation}});
@@ -230,16 +278,44 @@ Awaitable<std::string> LLMUserAggregator::push_aggregation_impl(bool run_llm) {
     f->timestamp = ts;
     return f;
   });
-  if (run_llm) {
-    auto frame = co_await push_context_frame();
-    co_await controller_->process_frame(frame);
-  }
+  if (run_llm) co_await trigger_llm_run();
   co_await call_event_handler("on_user_turn_message_added", UserTurnMessageAddedMessage{aggregation, ts});
   co_return aggregation;
 }
 
-Awaitable<void> LLMUserAggregator::maybe_emit_user_turn_stopped(bool on_session_end) {
-  auto segment = co_await push_aggregation_impl(true);
+Awaitable<void> LLMUserAggregator::trigger_llm_run() {
+  user_turn_answer_voided_ = false;
+  auto frame = co_await push_context_frame();
+  // A stop strategy that waits for the inference waits for this one.
+  co_await controller_->process_frame(frame);
+}
+
+Awaitable<bool> LLMUserAggregator::maybe_recover_empty_user_turn(bool interrupted_bot, bool turn_inference) {
+  auto& config = params_.empty_user_turn;
+  if (!config) co_return false;
+  auto& prompt = interrupted_bot ? config->interrupted_prompt : config->idle_prompt;
+  if (!prompt || prompt->empty()) co_return false;
+  if (consecutive_empty_recoveries_ >= config->max_consecutive_recoveries) {
+    logger::debug("{}: Empty user turn left unanswered (too many in a row)", name());
+    co_return false;
+  }
+  // A pending function call result runs the LLM itself, and a muted user shouldn't be prompted to speak.
+  if (user_is_muted_ || function_calls_in_progress_ > 0) co_return false;
+  logger::debug("{}: Empty user turn ({}), running LLM", name(), interrupted_bot ? "interrupted" : "idle");
+  ++consecutive_empty_recoveries_;
+  context_->add_message(json::object{{"role", "developer"}, {"content", *prompt}});
+  if (turn_inference) {
+    co_await trigger_llm_run();
+  } else {
+    co_await push_context_frame();
+  }
+  co_return true;
+}
+
+Awaitable<void> LLMUserAggregator::maybe_emit_user_turn_stopped(bool on_session_end, bool run_llm) {
+  // Like an empty turn, a voided answer isn't recovered when the session ends.
+  if (on_session_end) user_turn_answer_voided_ = false;
+  auto segment = co_await push_aggregation_impl(run_llm);
   auto full = std::exchange(full_user_turn_aggregation_, std::nullopt);
   std::optional<std::string> content;
   if (!segment.empty() && full) {
@@ -253,9 +329,16 @@ Awaitable<void> LLMUserAggregator::maybe_emit_user_turn_stopped(bool on_session_
     co_await call_event_handler("on_user_turn_stopped", UserTurnStoppedMessage{content, user_turn_start_timestamp_});
     user_turn_start_timestamp_.clear();
   }
-  if (!content && !on_session_end) {
-    waiting_for_user_ = true;
-    user_activity_event_.set();
+  bool interrupted_bot = std::exchange(user_turn_interrupted_bot_, false);
+  if (content) {
+    consecutive_empty_recoveries_ = 0;
+  } else if (!on_session_end) {
+    // An empty turn doesn't run the LLM, so the bot stays silent unless a recovery runs it.
+    // Without one, restart the idle timer, which this turn's start cancelled.
+    if (!co_await maybe_recover_empty_user_turn(interrupted_bot)) {
+      waiting_for_user_ = true;
+      user_activity_event_.set();
+    }
   }
 }
 
@@ -271,6 +354,10 @@ Awaitable<void> LLMUserAggregator::on_user_turn_started(BaseUserTurnStartStrateg
   logger::debug("{}: User started speaking (strategy: {})", name(), strategy ? strategy->name() : "None");
   user_turn_start_timestamp_ = time_now_iso8601();
   full_user_turn_aggregation_.reset();
+  user_turn_answer_voided_ = false;
+  // Unless the bot is waiting for the user, it's thinking, speaking or running a function
+  // call, and the interruption below cancels that.
+  user_turn_interrupted_bot_ = params.enable_interruptions && !waiting_for_user_;
   if (params.enable_user_speaking_frames) co_await broadcast_frame<UserStartedSpeakingFrame>();
   waiting_for_user_ = false;
   user_activity_event_.set();
@@ -278,7 +365,15 @@ Awaitable<void> LLMUserAggregator::on_user_turn_started(BaseUserTurnStartStrateg
   co_await call_event_handler("on_user_turn_started");
 }
 
-Awaitable<void> LLMUserAggregator::on_user_turn_inference_triggered(BaseUserTurnStopStrategy* strategy) {
+Awaitable<void> LLMUserAggregator::on_user_turn_inference_triggered(BaseUserTurnStopStrategy* strategy,
+                                                                   std::optional<UserTurnSpeculation> speculation) {
+  if (speculation) {
+    logger::debug("{}: User turn inference triggered speculatively (strategy: {})", name(),
+                  strategy ? strategy->name() : "None");
+    co_await run_speculative_inference(*speculation);
+    co_await call_event_handler("on_user_turn_inference_triggered");
+    co_return;
+  }
   logger::debug("{}: User turn inference triggered (strategy: {})", name(), strategy ? strategy->name() : "None");
   auto segment = co_await push_aggregation();
   if (!segment.empty())
@@ -286,10 +381,41 @@ Awaitable<void> LLMUserAggregator::on_user_turn_inference_triggered(BaseUserTurn
   co_await call_event_handler("on_user_turn_inference_triggered");
 }
 
+Awaitable<void> LLMUserAggregator::run_speculative_inference(const UserTurnSpeculation& speculation) {
+  // The turn is still open, so the context must not record it: the inference runs on a
+  // provisional copy carrying the speculated turn, while the aggregation keeps accumulating
+  // for whenever the turn does end. The response is held downstream until the turn is confirmed.
+  // The turn frame is queued ahead of the inference, so it passes the LLM before the response is held.
+  auto ts = user_turn_start_timestamp_;
+  co_await broadcast_frame([&]() -> FramePtr {
+    auto f = std::make_shared<LLMContextUserTurnFrame>();
+    f->text = speculation.text;
+    f->timestamp = ts;
+    f->speculation = true;
+    return f;
+  });
+  auto messages = context_->messages();
+  messages.push_back(json::object{{"role", role_}, {"content", speculation.text}});
+  auto frame = std::make_shared<LLMContextFrame>(
+      std::make_shared<LLMContext>(std::move(messages), context_->tools(), context_->tool_choice()));
+  frame->speculation = true;
+  co_await push_frame(frame);
+  // A stop strategy that waits for the inference decides on this one too.
+  co_await controller_->process_frame(frame);
+}
+
+Awaitable<void> LLMUserAggregator::on_user_turn_speculation_cancelled() {
+  // Broadcast rather than queued, so it reaches a downstream gate ahead of the turn end that
+  // follows it; queued, it would arrive after, and the gate would release the response.
+  co_await broadcast_frame<UserTurnResponseCancelFrame>();
+}
+
 Awaitable<void> LLMUserAggregator::on_user_turn_stopped(BaseUserTurnStopStrategy* strategy, UserTurnStoppedParams params) {
   logger::debug("{}: User stopped speaking (strategy: {})", name(), strategy ? strategy->name() : "None");
   if (params.enable_user_speaking_frames) co_await broadcast_frame<UserStoppedSpeakingFrame>();
-  co_await maybe_emit_user_turn_stopped(false);
+  // A turn end that confirms a speculation has its response already: only the context
+  // write is left, and running inference again would answer the turn twice.
+  co_await maybe_emit_user_turn_stopped(false, !params.confirms_speculation);
 }
 
 Awaitable<void> LLMUserAggregator::on_user_turn_resumed(UserTurnResumedParams params) {
@@ -297,6 +423,8 @@ Awaitable<void> LLMUserAggregator::on_user_turn_resumed(UserTurnResumedParams pa
   // The user kept talking after the response started: void it.
   if (params.enable_interruptions) {
     co_await broadcast_interruption();
+    // An answer ran only if the turn's words were written for it.
+    user_turn_answer_voided_ = full_user_turn_aggregation_ && !full_user_turn_aggregation_->empty();
   } else {
     co_await broadcast_frame<UserTurnResponseCancelFrame>();
   }
@@ -313,14 +441,37 @@ Awaitable<void> LLMUserAggregator::on_reset_aggregation(BaseUserTurnStartStrateg
 // LLMAssistantAggregator
 //
 
-LLMAssistantAggregator::LLMAssistantAggregator(LLMContextPtr context)
-    : LLMContextAggregator(std::move(context), "assistant", "LLMAssistantAggregator") {
+LLMAssistantAggregator::LLMAssistantAggregator(LLMContextPtr context, LLMAssistantAggregatorParams params)
+    : LLMContextAggregator(std::move(context), "assistant", "LLMAssistantAggregator"),
+      // Always created, so a manually pushed LLMSummarizeContextFrame is handled.
+      summarizer_(std::make_unique<LLMContextSummarizer>(context_, std::move(params.auto_context_summarization_config),
+                                                         params.enable_auto_context_summarization)) {
   register_event_handler("on_assistant_turn_started");
   register_event_handler("on_assistant_turn_stopped");
+  register_event_handler("on_summary_applied");
+  // The summarizer asks the LLM service, which sits upstream of the aggregator.
+  summarizer_->add_event_handler("on_request_summarization",
+                                 [this](std::shared_ptr<LLMContextSummaryRequestFrame> request) -> Awaitable<void> {
+                                   co_await push_frame(request, FrameDirection::Upstream);
+                                 });
+  summarizer_->add_event_handler("on_summary_applied", [this](SummaryAppliedEvent event) -> Awaitable<void> {
+    co_await call_event_handler("on_summary_applied", event);
+  });
+}
+
+Awaitable<void> LLMAssistantAggregator::setup(const FrameProcessorSetup& setup) {
+  co_await LLMContextAggregator::setup(setup);
+  co_await summarizer_->setup(setup);
+}
+
+Awaitable<void> LLMAssistantAggregator::cleanup() {
+  co_await LLMContextAggregator::cleanup();
+  co_await summarizer_->cleanup();
 }
 
 Awaitable<void> LLMAssistantAggregator::process_frame(FramePtr frame, FrameDirection direction) {
   co_await LLMContextAggregator::process_frame(frame, direction);
+  co_await summarizer_->process_frame(frame);
 
   if (is<StartFrame>(frame)) {
     co_await push_frame(frame, direction);
@@ -550,8 +701,9 @@ Awaitable<void> LLMAssistantAggregator::handle_function_call_cancel(const Functi
   co_await maybe_push_context();
 }
 
-LLMContextAggregatorPair::LLMContextAggregatorPair(LLMContextPtr context, LLMUserAggregatorParams user_params)
+LLMContextAggregatorPair::LLMContextAggregatorPair(LLMContextPtr context, LLMUserAggregatorParams user_params,
+                                                   LLMAssistantAggregatorParams assistant_params)
     : user_(std::make_shared<LLMUserAggregator>(context, std::move(user_params))),
-      assistant_(std::make_shared<LLMAssistantAggregator>(context)) {}
+      assistant_(std::make_shared<LLMAssistantAggregator>(context, std::move(assistant_params))) {}
 
 }  // namespace pipecat

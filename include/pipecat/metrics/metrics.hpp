@@ -38,6 +38,14 @@ struct ProcessingMetricsData : MetricsData {
   boost::json::object to_json() const override;
 };
 
+struct TurnMetricsData : MetricsData {
+  bool is_complete = false;
+  double probability = 0;
+  double e2e_processing_time_ms = 0;
+  const char* type_name() const override { return "smart_turn"; }
+  boost::json::object to_json() const override;
+};
+
 struct LLMTokenUsage {
   int64_t prompt_tokens = 0;
   int64_t completion_tokens = 0;

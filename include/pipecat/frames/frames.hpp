@@ -22,6 +22,8 @@
 #include "pipecat/audio/vad/vad_params.hpp"
 #include "pipecat/metrics/metrics.hpp"
 #include "pipecat/utils/asyncio.hpp"
+#include "pipecat/expressive/expression.hpp"
+#include "pipecat/utils/context/llm_context_summarization.hpp"
 #include "pipecat/utils/errors.hpp"
 
 namespace pipecat {
@@ -734,6 +736,8 @@ struct LLMServiceMetadataFrame : ServiceMetadataFrame {
 };
 struct TTSMetadataFrame : ServiceMetadataFrame {
   PIPECAT_FRAME(TTSMetadataFrame)
+  /// The expression tags the service performs (expressive conversation), or unset.
+  std::optional<ExpressionCapabilities> expression;
 };
 
 struct WorkerSystemFrame : SystemFrame {
@@ -772,6 +776,36 @@ struct UserIdleTimeoutUpdateFrame : SystemFrame {
 //
 // Control frames
 //
+
+/// Asks for an on-demand context summarization.
+struct LLMSummarizeContextFrame : ControlFrame {
+  PIPECAT_FRAME(LLMSummarizeContextFrame)
+  /// Per-request override of the summary settings.
+  std::optional<LLMContextSummaryConfig> config;
+};
+
+/// Asks an LLM service to summarize older messages of a context.
+struct LLMContextSummaryRequestFrame : ControlFrame {
+  PIPECAT_FRAME(LLMContextSummaryRequestFrame)
+  /// Matches the request with its response.
+  std::string request_id;
+  std::shared_ptr<LLMContext> context;
+  int min_messages_to_keep = 4;
+  int target_context_tokens = 6000;
+  std::string summarization_prompt;
+  std::optional<double> summarization_timeout;
+};
+
+/// The summary an LLM service produced, or the error that prevented one.
+struct LLMContextSummaryResultFrame : ControlFrame {
+  PIPECAT_FRAME(LLMContextSummaryResultFrame)
+  LLMContextSummaryResultFrame() { interruptible = false; }
+  std::string request_id;
+  std::string summary;
+  /// Index of the last message the summary covers; later messages are preserved.
+  int last_summarized_index = -1;
+  std::optional<std::string> error;
+};
 
 struct LLMThoughtStartFrame : ControlFrame {
   PIPECAT_FRAME(LLMThoughtStartFrame)

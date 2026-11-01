@@ -10,6 +10,7 @@
 #include "pipecat/serializers/twilio.hpp"
 #include "pipecat/tests/utils.hpp"
 #include "pipecat/transports/base_output.hpp"
+#include "pipecat/transports/websocket/connection.hpp"
 #include "pipecat/transports/websocket/server.hpp"
 #include "pipecat/utils/string.hpp"
 #include "pipecat/workers/runner.hpp"
@@ -202,6 +203,84 @@ BOOST_AUTO_TEST_CASE(websocket_server_echo) {
     co_await runner.run();
     BOOST_TEST(connected_event);
     BOOST_TEST(received_audio >= 3 * 1280u);
+  }());
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+
+namespace {
+/// Counts the audio reaching it and ends both workers once enough has arrived.
+class AudioCounter : public FrameProcessor {
+ public:
+  AudioCounter(size_t wanted, std::function<Awaitable<void>()> done)
+      : FrameProcessor({}, "AudioCounter"), wanted_(wanted), done_(std::move(done)) {}
+  size_t received = 0;
+  Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override {
+    co_await FrameProcessor::process_frame(frame, direction);
+    if (auto* a = frame_cast<InputAudioRawFrame>(frame)) {
+      received += a->audio.size();
+      if (received >= wanted_ && !finished_) {
+        finished_ = true;
+        co_await done_();
+      }
+    }
+    co_await push_frame(frame, direction);
+  }
+
+ private:
+  size_t wanted_;
+  std::function<Awaitable<void>()> done_;
+  bool finished_ = false;
+};
+}  // namespace
+
+BOOST_AUTO_TEST_SUITE(websocket_connection)
+
+BOOST_AUTO_TEST_CASE(client_transport_talks_to_session_transport) {
+  run_sync([]() -> Awaitable<void> {
+    auto ex = co_await asio::this_coro::executor;
+    WebsocketServerParams params;
+    params.audio_in_enabled = true;
+    params.audio_out_enabled = true;
+    params.audio_out_end_silence_secs = 0;
+    params.serializer = std::make_shared<ProtobufFrameSerializer>();
+
+    WorkerRunner runner(ex, {.handle_sigint = false});
+    std::shared_ptr<PipelineWorker> client_worker, session_worker;
+    auto end_both = [&]() -> Awaitable<void> {
+      co_await client_worker->queue_frame(std::make_shared<EndFrame>());
+      co_await session_worker->queue_frame(std::make_shared<EndFrame>());
+    };
+
+    // The host's own listener accepts, then hands the connection to a session transport.
+    asio::ip::tcp::acceptor acceptor(ex, {asio::ip::make_address("127.0.0.1"), 18766});
+    bool session_connected = false;
+    asio::co_spawn(ex, [&]() -> Awaitable<void> {
+      auto socket = co_await acceptor.async_accept(asio::use_awaitable);
+      auto session = std::make_shared<WebsocketSessionTransport>(params, co_await WebsocketClient::accept(std::move(socket)));
+      session->add_event_handler("on_client_connected", [&]() { session_connected = true; });
+      session_worker = std::make_shared<PipelineWorker>(
+          std::make_shared<Pipeline>(std::vector<FrameProcessorPtr>{session->input(), std::make_shared<EchoProcessor>(),
+                                                                    session->output()}),
+          PipelineWorkerOptions{.idle_timeout_secs = std::nullopt});
+      co_await runner.add_worker(session_worker);
+    }, asio::detached);
+
+    auto client = std::make_shared<WebsocketClientTransport>(params, "ws://127.0.0.1:18766/");
+    auto counter = std::make_shared<AudioCounter>(3 * 1280u, end_both);
+    client_worker = std::make_shared<PipelineWorker>(
+        std::make_shared<Pipeline>(std::vector<FrameProcessorPtr>{client->input(), counter, client->output()}),
+        PipelineWorkerOptions{.idle_timeout_secs = std::nullopt});
+    client->add_event_handler("on_connected", [&]() -> Awaitable<void> {
+      for (int i = 0; i < 3; ++i)
+        co_await client_worker->queue_frame(
+            std::make_shared<OutputAudioRawFrame>(std::string(16000 / 100 * 2 * 4, ''), 16000, 1));
+    });
+    co_await runner.add_worker(client_worker);
+    co_await wait_for(runner.run(), Seconds(10));
+    BOOST_TEST(session_connected);
+    BOOST_TEST(counter->received >= 3 * 1280u);
   }());
 }
 

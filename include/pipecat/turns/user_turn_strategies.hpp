@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "pipecat/audio/turn/smart_turn.hpp"
 #include "pipecat/processors/frame_processor.hpp"
 #include "pipecat/utils/base_object.hpp"
 
@@ -19,6 +20,15 @@ struct UserTurnStartedParams {
 
 struct UserTurnStoppedParams {
   bool enable_user_speaking_frames = true;
+  /// A response generated ahead of this turn end already answers it, so inference must not run again.
+  bool confirms_speculation = false;
+};
+
+/// A speculative inference a stop strategy has in flight: the turn is not over
+/// yet, so the inference runs on a provisional context and its response is held
+/// until the turn is confirmed.
+struct UserTurnSpeculation {
+  std::string text;
 };
 
 class BaseUserTurnStartStrategy;
@@ -33,6 +43,9 @@ class UserTurnStrategyListener {
   virtual Awaitable<void> on_user_turn_started(BaseUserTurnStartStrategy* strategy, UserTurnStartedParams params) = 0;
   virtual Awaitable<void> on_reset_aggregation(BaseUserTurnStartStrategy* strategy) = 0;
   virtual Awaitable<void> on_user_turn_stopped(BaseUserTurnStopStrategy* strategy, UserTurnStoppedParams params) = 0;
+  virtual Awaitable<void> on_user_turn_speculation_started(BaseUserTurnStopStrategy* strategy,
+                                                           UserTurnSpeculation speculation) = 0;
+  virtual Awaitable<void> on_user_turn_speculation_cancelled(BaseUserTurnStopStrategy* strategy) = 0;
 };
 
 /// Common plumbing of start and stop strategies.
@@ -87,7 +100,14 @@ class BaseUserTurnStopStrategy : public BaseUserTurnStrategy {
   virtual bool decision_scheduled() const { return false; }
 
  protected:
-  Awaitable<void> report_user_turn_stopped(bool enable_user_speaking_frames = true);
+  /// Reports that the user is done. The controller combines the stop strategies'
+  /// decisions into the turn end and runs the turn's inference once they have decided.
+  virtual Awaitable<void> report_user_turn_stopped(bool enable_user_speaking_frames = true,
+                                                   bool confirms_speculation = false);
+  /// Starts a speculative inference for a turn that may not have ended.
+  Awaitable<void> start_user_turn_speculation(UserTurnSpeculation speculation);
+  /// Withdraws the speculation this strategy has in flight.
+  Awaitable<void> cancel_user_turn_speculation();
 };
 
 /// Starts the turn when VAD detects speech.
@@ -179,6 +199,51 @@ class SpeechTimeoutUserTurnStopStrategy : public BaseUserTurnStopStrategy {
   Task stt_timeout_task_;
 };
 
+/// Ends the turn when a turn analyzer (e.g. the Smart Turn model) judges it
+/// complete, then waits for the final transcript: at once for a finalized
+/// one, otherwise until the STT's p99 latency has passed since the user
+/// stopped. With `wait_for_transcript` false the analyzer alone decides.
+class TurnAnalyzerUserTurnStopStrategy : public BaseUserTurnStopStrategy {
+ public:
+  explicit TurnAnalyzerUserTurnStopStrategy(std::shared_ptr<BaseTurnAnalyzer> turn_analyzer,
+                                            bool wait_for_transcript = true)
+      : BaseUserTurnStopStrategy("TurnAnalyzerUserTurnStopStrategy"),
+        analyzer_(std::move(turn_analyzer)),
+        wait_for_transcript_(wait_for_transcript) {}
+
+  bool wait_for_transcript() const { return wait_for_transcript_; }
+  void set_wait_for_transcript(bool value) { wait_for_transcript_ = value; }
+  bool decision_scheduled() const override { return timeout_task_ != nullptr; }
+
+  Awaitable<void> setup(const FrameProcessorSetup& setup) override;
+  Awaitable<void> handle_user_turn_started() override;
+  Awaitable<void> handle_user_turn_stopped() override;
+  Awaitable<void> cleanup() override;
+  Awaitable<void> process_frame(FramePtr frame) override;
+
+ private:
+  Awaitable<void> discard_pending_end_of_turn();
+  Awaitable<void> handle_input_audio(const InputAudioRawFrame& frame);
+  Awaitable<void> handle_vad_stopped(const VADUserStoppedSpeakingFrame& frame);
+  Awaitable<void> handle_transcription(const TranscriptionFrame& frame);
+  Awaitable<void> push_prediction(MetricsDataPtr metrics);
+  Awaitable<void> timeout_handler(double timeout);
+  Awaitable<void> cancel_timeout();
+  Awaitable<void> maybe_report_user_turn_stopped();
+
+  std::shared_ptr<BaseTurnAnalyzer> analyzer_;
+  bool wait_for_transcript_;
+  double stt_timeout_ = 0;
+  double stop_secs_ = 0;
+  std::string text_;
+  bool turn_complete_ = false;
+  bool vad_user_speaking_ = false;
+  bool vad_stopped_ = false;
+  bool transcript_finalized_ = false;
+  bool timeout_expired_ = false;
+  Task timeout_task_;
+};
+
 /// The end-of-turn counterpart of ExternalUserTurnStartStrategy. Holds the
 /// turn open until transcripts settle for `timeout` seconds, unless
 /// `wait_for_transcript` is false.
@@ -195,21 +260,91 @@ class ExternalUserTurnStopStrategy : public BaseUserTurnStopStrategy {
   Awaitable<void> cleanup() override;
   Awaitable<void> process_frame(FramePtr frame) override;
 
+ protected:
+  /// Clears per-turn state; runs at both turn boundaries.
+  virtual Awaitable<void> reset();
+
+  std::string text_;
+
  private:
-  Awaitable<void> reset();
   Awaitable<void> maybe_report_user_turn_stopped();
   Awaitable<void> transcript_timer_handler();
   Awaitable<void> report();
 
   double timeout_;
   bool wait_for_transcript_;
-  std::string text_;
   bool user_speaking_ = false;
   bool seen_interim_results_ = false;
   bool turn_announced_elsewhere_ = false;
   bool turn_open_ = false;
   bool decided_ = false;
   Task transcript_task_;
+};
+
+/// Whether a committed transcript still matches the eager one a speculative
+/// response was generated from.
+class EagerMatchPolicy {
+ public:
+  virtual ~EagerMatchPolicy() = default;
+  /// True keeps the speculative response; false discards it and answers `final`.
+  virtual bool matches(const std::string& eager, const std::string& final) const = 0;
+};
+
+/// Keeps the response only when the transcripts are identical.
+class ExactMatch : public EagerMatchPolicy {
+ public:
+  bool matches(const std::string& eager, const std::string& final) const override { return eager == final; }
+};
+
+/// Keeps the response when the transcripts differ only in case, punctuation and
+/// whitespace, which services commonly add when they commit a transcript.
+/// Case folding covers ASCII letters only.
+class NormalizedMatch : public EagerMatchPolicy {
+ public:
+  bool matches(const std::string& eager, const std::string& final) const override;
+  static std::string normalize(const std::string& text);
+};
+
+/// Answers an eager end of turn while the turn is still open.
+///
+/// Some STT services predict the end of a turn before committing to it, and
+/// withdraw the prediction if the user turns out to be mid-sentence. This
+/// strategy starts a response on the prediction, so the gap before the committed
+/// end of turn is spent generating. A wrong prediction is withdrawn (a
+/// UserTurnResponseCancelFrame) when the user resumes, when the committed
+/// transcript differs per `match_policy`, or when the turn never commits within
+/// `speculation_timeout`. Nothing the speculation produces reaches the user or the
+/// context until the turn is confirmed; the user message written is always the
+/// committed transcript. Install it with `eager_user_turn_strategies()`.
+class EagerUserTurnStopStrategy : public ExternalUserTurnStopStrategy {
+ public:
+  explicit EagerUserTurnStopStrategy(std::shared_ptr<EagerMatchPolicy> match_policy = nullptr,
+                                     double speculation_timeout = 5.0)
+      : match_policy_(match_policy ? std::move(match_policy) : std::make_shared<NormalizedMatch>()),
+        speculation_timeout_(speculation_timeout) {}
+
+  Awaitable<void> process_frame(FramePtr frame) override;
+  Awaitable<void> cleanup() override;
+
+ protected:
+  Awaitable<void> report_user_turn_stopped(bool enable_user_speaking_frames = true,
+                                           bool confirms_speculation = false) override;
+  Awaitable<void> reset() override;
+
+ private:
+  Awaitable<void> speculate(const EagerTranscriptionFrame& frame);
+  Awaitable<void> speculation_timeout_handler(uint64_t id);
+  /// Takes the speculation in flight, stopping the clock on it.
+  Awaitable<std::optional<UserTurnSpeculation>> take_speculation();
+
+  std::shared_ptr<EagerMatchPolicy> match_policy_;
+  double speculation_timeout_;
+  std::optional<UserTurnSpeculation> speculation_;
+  uint64_t speculation_id_ = 0;
+  Task speculation_timeout_task_;
+  /// The speculation this turn end confirmed: other stop strategies may still be
+  /// deciding, and a stop asked for again confirms it again.
+  std::optional<UserTurnSpeculation> confirmed_;
 };
 
 /// How a list of strategies reaches a decision.
@@ -233,5 +368,9 @@ struct UserTurnStrategies {
 
 /// Turns driven by another component (a service with its own turn detection).
 UserTurnStrategies external_user_turn_strategies(bool enable_interruptions = true);
+
+/// Turns driven by a service that predicts the end of a turn before committing to it.
+UserTurnStrategies eager_user_turn_strategies(std::shared_ptr<EagerMatchPolicy> match_policy = nullptr,
+                                              double speculation_timeout = 5.0, bool enable_interruptions = true);
 
 }  // namespace pipecat

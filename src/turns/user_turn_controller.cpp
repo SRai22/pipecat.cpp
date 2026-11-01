@@ -73,7 +73,9 @@ Awaitable<void> UserTurnController::cleanup_strategies() {
 }
 
 Awaitable<void> UserTurnController::process_frame(FramePtr frame) {
-  if (is_any<UserStartedSpeakingFrame, ProposedUserStartedSpeakingFrame, VADUserStartedSpeakingFrame>(frame)) {
+  if (is<UserTurnResponseCancelFrame>(frame)) {
+    co_await handle_user_turn_response_cancel();
+  } else if (is_any<UserStartedSpeakingFrame, ProposedUserStartedSpeakingFrame, VADUserStartedSpeakingFrame>(frame)) {
     co_await handle_speech_started();
     stop_timeout_event_.set();
   } else if (is_any<UserStoppedSpeakingFrame, ProposedUserStoppedSpeakingFrame, VADUserStoppedSpeakingFrame>(frame)) {
@@ -93,11 +95,11 @@ Awaitable<void> UserTurnController::process_frame(FramePtr frame) {
 
 Awaitable<void> UserTurnController::handle_speech_started() {
   // Speaking again after stopping, or after the turn's inference ran, resumes the turn.
-  bool resumed = user_turn_ && (!user_speaking_ || inference_triggered_);
-  UserTurnResumedParams params{enable_interruptions_, inference_triggered_};
+  bool resumed = user_turn_ && (!user_speaking_ || inference_triggered());
+  UserTurnResumedParams params{enable_interruptions_, inference_triggered()};
   user_speaking_ = true;
   stop_decisions_.clear();
-  inference_triggered_ = false;
+  inference_ = Inference::None;
   if (resumed && listener_) co_await listener_->on_user_turn_resumed(params);
 }
 
@@ -166,27 +168,64 @@ bool UserTurnController::ready_for_inference() const {
 
 UserTurnStoppedParams UserTurnController::stop_params() const {
   UserTurnStoppedParams p;
-  for (auto& [_, d] : stop_decisions_) p.enable_user_speaking_frames = p.enable_user_speaking_frames && d.enable_user_speaking_frames;
+  // One decision saying the turn end was announced elsewhere, or that it confirms a
+  // speculation, applies to the whole turn.
+  for (auto& [_, d] : stop_decisions_) {
+    p.enable_user_speaking_frames = p.enable_user_speaking_frames && d.enable_user_speaking_frames;
+    p.confirms_speculation = p.confirms_speculation || d.confirms_speculation;
+  }
   return p;
 }
 
 Awaitable<void> UserTurnController::on_user_turn_stopped(BaseUserTurnStopStrategy* strategy,
                                                          UserTurnStoppedParams params) {
   if (!user_turn_) co_return;
-  if (!has_stop_decision(strategy)) stop_decisions_.emplace_back(strategy, params);
+  if (auto it = std::ranges::find_if(stop_decisions_, [&](auto& d) { return d.first == strategy; });
+      it != stop_decisions_.end()) {
+    it->second = params;
+  } else {
+    stop_decisions_.emplace_back(strategy, params);
+  }
   if (strategies_.stop_mode == StrategyMode::First) {
-    if (!strategy->waits_for_inference() && !inference_triggered_) co_await trigger_inference(strategy);
-  } else if (!inference_triggered_ && ready_for_inference()) {
-    co_await trigger_inference(strategy);
+    if (!strategy->waits_for_inference() && !inference_triggered()) co_await trigger_inference(strategy);
+  } else {
+    // A speculation already withdrawn leaves nothing to confirm: handled like the
+    // withdrawal, so the committed turn gets its own inference.
+    if (params.confirms_speculation && inference_ != Inference::Speculative)
+      co_await handle_user_turn_response_cancel();
+    if (!inference_triggered() && ready_for_inference()) co_await trigger_inference(strategy);
   }
   if (stop_decided()) co_await trigger_user_turn_stop(strategy, stop_params());
 }
 
-Awaitable<void> UserTurnController::trigger_inference(BaseUserTurnStopStrategy* strategy) {
+Awaitable<void> UserTurnController::trigger_inference(BaseUserTurnStopStrategy* strategy,
+                                                      std::optional<UserTurnSpeculation> speculation) {
   if (!user_turn_) co_return;
-  inference_triggered_ = true;
+  inference_ = speculation ? Inference::Speculative : Inference::Triggered;
   stop_timeout_event_.set();
-  if (listener_) co_await listener_->on_user_turn_inference_triggered(strategy);
+  if (listener_) co_await listener_->on_user_turn_inference_triggered(strategy, std::move(speculation));
+}
+
+Awaitable<void> UserTurnController::on_user_turn_speculation_started(BaseUserTurnStopStrategy* strategy,
+                                                                     UserTurnSpeculation speculation) {
+  co_await trigger_inference(strategy, std::move(speculation));
+}
+
+Awaitable<void> UserTurnController::on_user_turn_speculation_cancelled(BaseUserTurnStopStrategy*) {
+  if (listener_) co_await listener_->on_user_turn_speculation_cancelled();
+  // Every strategy learns the speculation is gone, as when its service withdraws it.
+  co_await process_frame(std::make_shared<UserTurnResponseCancelFrame>());
+}
+
+Awaitable<void> UserTurnController::handle_user_turn_response_cancel() {
+  // Decisions from strategies that wait for the inference were made on the cancelled
+  // answer, so they no longer hold. The other decisions still say the user is done
+  // (including one that confirmed the answer), so once they are all in, the turn's
+  // answer runs again.
+  inference_ = Inference::None;
+  std::erase_if(stop_decisions_, [](auto& d) { return d.first->waits_for_inference(); });
+  for (auto& d : stop_decisions_) d.second.confirms_speculation = false;
+  if (!stop_decisions_.empty() && ready_for_inference()) co_await trigger_inference(stop_decisions_.front().first);
 }
 
 Awaitable<void> UserTurnController::end_user_turn_if_decided() {
@@ -199,7 +238,7 @@ Awaitable<void> UserTurnController::trigger_user_turn_stop(BaseUserTurnStopStrat
   if (!user_turn_ || user_speaking_) co_return;
   user_turn_ = false;
   stop_decisions_.clear();
-  inference_triggered_ = false;
+  inference_ = Inference::None;
   stop_timeout_event_.set();
   for (auto& s : std::vector(strategies_.start)) co_await s->handle_user_turn_stopped();
   for (auto& s : std::vector(strategies_.stop)) co_await s->handle_user_turn_stopped();
