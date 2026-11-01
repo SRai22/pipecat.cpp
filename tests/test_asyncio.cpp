@@ -12,7 +12,10 @@ BOOST_AUTO_TEST_CASE(queue_get_waits_for_put) {
     TaskManager tm(co_await asio::this_coro::executor);
     Queue<int> q;
     int got = 0;
-    auto t = tm.create_task([&]() -> Awaitable<void> { got = co_await q.get(); }(), "getter");
+    // A coroutine lambda reads its captures from the closure, so the closure
+    // must outlive the task; a temporary would dangle.
+    auto getter = [&]() -> Awaitable<void> { got = co_await q.get(); };
+    auto t = tm.create_task(getter(), "getter");
     co_await sleep(Seconds(0.01));
     BOOST_TEST(got == 0);
     q.put_nowait(42);
@@ -26,12 +29,11 @@ BOOST_AUTO_TEST_CASE(cancel_task_interrupts_wait) {
     TaskManager tm(co_await asio::this_coro::executor);
     Event never;
     bool reached_end = false;
-    auto t = tm.create_task(
-        [&]() -> Awaitable<void> {
-          co_await never.wait();
-          reached_end = true;
-        }(),
-        "waiter");
+    auto waiter = [&]() -> Awaitable<void> {
+      co_await never.wait();
+      reached_end = true;
+    };
+    auto t = tm.create_task(waiter(), "waiter");
     co_await sleep(Seconds(0.01));
     co_await tm.cancel_task(t);
     BOOST_TEST(t->done);
@@ -45,12 +47,11 @@ BOOST_AUTO_TEST_CASE(cancel_before_start) {
   run_sync([]() -> Awaitable<void> {
     TaskManager tm(co_await asio::this_coro::executor);
     bool ran_past_sleep = false;
-    auto t = tm.create_task(
-        [&]() -> Awaitable<void> {
-          co_await sleep(Seconds(10));
-          ran_past_sleep = true;
-        }(),
-        "sleeper");
+    auto sleeper = [&]() -> Awaitable<void> {
+      co_await sleep(Seconds(10));
+      ran_past_sleep = true;
+    };
+    auto t = tm.create_task(sleeper(), "sleeper");
     co_await tm.cancel_task(t);
     BOOST_TEST(t->done);
     BOOST_TEST(!ran_past_sleep);
@@ -78,12 +79,11 @@ BOOST_AUTO_TEST_CASE(event_wakes_waiter_even_if_cleared) {
     TaskManager tm(co_await asio::this_coro::executor);
     Event ev;
     bool woke = false;
-    auto t = tm.create_task(
-        [&]() -> Awaitable<void> {
-          co_await ev.wait();
-          woke = true;
-        }(),
-        "w");
+    auto waiter = [&]() -> Awaitable<void> {
+      co_await ev.wait();
+      woke = true;
+    };
+    auto t = tm.create_task(waiter(), "w");
     co_await sleep(Seconds(0.005));
     ev.set();
     ev.clear();
