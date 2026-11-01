@@ -156,12 +156,21 @@ Awaitable<void> sleep(Seconds duration);
 template <typename T>
 Awaitable<T> wait_for(Awaitable<T> op, Seconds timeout) {
   using namespace asio::experimental::awaitable_operators;
+  using Result = std::variant<std::conditional_t<std::is_void_v<T>, std::monostate, T>, std::monostate>;
   asio::steady_timer timer(co_await asio::this_coro::executor);
   timer.expires_after(std::chrono::duration_cast<std::chrono::steady_clock::duration>(timeout));
-  auto result = co_await (std::move(op) || timer.async_wait(asio::use_awaitable));
-  if (result.index() == 1) throw TimeoutError();
+  // When both sides fail (e.g. both cancelled), report the operation's error alone.
+  std::exception_ptr error;
+  std::optional<Result> result;
+  try {
+    result.emplace(co_await (std::move(op) || timer.async_wait(asio::use_awaitable)));
+  } catch (const asio::multiple_exceptions& me) {
+    error = me.first_exception();
+  }
+  if (error) std::rethrow_exception(error);
+  if (result->index() == 1) throw TimeoutError();
   if constexpr (!std::is_void_v<T>) {
-    co_return std::get<0>(std::move(result));
+    co_return std::get<0>(std::move(*result));
   }
 }
 

@@ -1,0 +1,170 @@
+#include <boost/test/unit_test.hpp>
+
+#include "pipecat/tests/utils.hpp"
+#include "pipecat/workers/runner.hpp"
+
+using namespace pipecat;
+
+namespace {
+
+/// Uppercases text frames.
+class UpperProcessor : public FrameProcessor {
+ public:
+  UpperProcessor() : FrameProcessor({}, "UpperProcessor") {}
+  Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override {
+    co_await FrameProcessor::process_frame(frame, direction);
+    if (auto* t = frame_cast<TextFrame>(frame)) {
+      std::string up = t->text;
+      for (auto& c : up) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+      co_await push_frame(std::make_shared<TextFrame>(up), direction);
+    } else {
+      co_await push_frame(frame, direction);
+    }
+  }
+};
+
+/// Takes a while on each text frame, so interruptions can catch it mid-way.
+class SlowProcessor : public FrameProcessor {
+ public:
+  SlowProcessor() : FrameProcessor({}, "SlowProcessor") {}
+  Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override {
+    co_await FrameProcessor::process_frame(frame, direction);
+    if (is<TextFrame>(frame)) co_await sleep(Seconds(0.1));
+    co_await push_frame(frame, direction);
+  }
+};
+
+/// Pushes an error upstream on every text frame.
+class FailingProcessor : public FrameProcessor {
+ public:
+  FailingProcessor() : FrameProcessor({}, "FailingProcessor") {}
+  Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override {
+    co_await FrameProcessor::process_frame(frame, direction);
+    if (is<TextFrame>(frame)) throw std::runtime_error("boom");
+    co_await push_frame(frame, direction);
+  }
+};
+
+}  // namespace
+
+BOOST_AUTO_TEST_SUITE(pipeline)
+
+BOOST_AUTO_TEST_CASE(passes_frames_through) {
+  auto result = run_sync(run_test(std::make_shared<UpperProcessor>(),
+                                  {.frames_to_send = {std::make_shared<TextFrame>("hello"),
+                                                      std::make_shared<TextFrame>("world")},
+                                   .expected_down_frames = std::vector{frame_type<TextFrame>(), frame_type<TextFrame>()}}));
+  BOOST_TEST(frame_cast<TextFrame>(result.down[0])->text == "HELLO");
+  BOOST_TEST(frame_cast<TextFrame>(result.down[1])->text == "WORLD");
+}
+
+BOOST_AUTO_TEST_CASE(nested_pipeline) {
+  auto inner = std::make_shared<Pipeline>(std::vector<FrameProcessorPtr>{std::make_shared<UpperProcessor>()});
+  auto result = run_sync(run_test(inner, {.frames_to_send = {std::make_shared<TextFrame>("abc")},
+                                          .expected_down_frames = std::vector{frame_type<TextFrame>()}}));
+  BOOST_TEST(frame_cast<TextFrame>(result.down[0])->text == "ABC");
+}
+
+BOOST_AUTO_TEST_CASE(system_frames_overtake_queued_frames) {
+  // The slow processor is still busy with the first text frame when the
+  // system frame arrives; it is processed (and forwarded) right away.
+  auto result = run_sync(run_test(
+      std::make_shared<SlowProcessor>(),
+      {.frames_to_send = {std::make_shared<TextFrame>("a"), std::make_shared<TextFrame>("b"),
+                          std::make_shared<UserStartedSpeakingFrame>()},
+       .expected_down_frames = std::vector{frame_type<UserStartedSpeakingFrame>(), frame_type<TextFrame>(),
+                                           frame_type<TextFrame>()}}));
+}
+
+BOOST_AUTO_TEST_CASE(interruption_drops_queued_frames) {
+  auto end = std::make_shared<EndFrame>();
+  auto result = run_sync(run_test(
+      std::make_shared<SlowProcessor>(),
+      {.frames_to_send = {std::make_shared<TextFrame>("a"), std::make_shared<TextFrame>("b"),
+                          std::make_shared<SleepFrame>(0.05), std::make_shared<InterruptionFrame>(),
+                          std::make_shared<SleepFrame>(0.05)},
+       .expected_down_frames = std::vector{frame_type<InterruptionFrame>()}}));
+}
+
+BOOST_AUTO_TEST_CASE(uninterruptible_frames_survive_interruptions) {
+  auto keep = std::make_shared<TextFrame>("keep");
+  keep->interruptible = false;
+  auto result = run_sync(run_test(
+      std::make_shared<SlowProcessor>(),
+      {.frames_to_send = {std::make_shared<TextFrame>("a"), keep, std::make_shared<SleepFrame>(0.05),
+                          std::make_shared<InterruptionFrame>(), std::make_shared<SleepFrame>(0.2)},
+       .expected_down_frames = std::vector{frame_type<InterruptionFrame>(), frame_type<TextFrame>()}}));
+  BOOST_TEST(frame_cast<TextFrame>(result.down[1])->text == "keep");
+}
+
+BOOST_AUTO_TEST_CASE(errors_travel_upstream) {
+  auto result = run_sync(run_test(std::make_shared<FailingProcessor>(),
+                                  {.frames_to_send = {std::make_shared<TextFrame>("x")},
+                                   .expected_down_frames = std::vector<FrameTypeTest>{},
+                                   .expected_up_frames = std::vector{frame_type<ErrorFrame>()}}));
+  BOOST_TEST(frame_cast<ErrorFrame>(result.up[0])->error.find("boom") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(upstream_frames_from_the_end) {
+  auto result = run_sync(run_test(std::make_shared<UpperProcessor>(),
+                                  {.frames_to_send = {std::make_shared<TextFrame>("up")},
+                                   .frames_to_send_direction = FrameDirection::Upstream,
+                                   .expected_up_frames = std::vector{frame_type<TextFrame>()}}));
+  BOOST_TEST(frame_cast<TextFrame>(result.up[0])->text == "UP");
+}
+
+BOOST_AUTO_TEST_CASE(cancel_frame_ends_the_worker) {
+  auto result = run_sync(run_test(std::make_shared<UpperProcessor>(),
+                                  {.frames_to_send = {std::make_shared<CancelFrame>()}, .send_end_frame = false}));
+  BOOST_TEST(!result.down.empty());
+  BOOST_TEST(is<CancelFrame>(result.down.back()));
+}
+
+BOOST_AUTO_TEST_CASE(flush_pipeline_waits_for_frames) {
+  run_sync([]() -> Awaitable<void> {
+    std::vector<FramePtr> down;
+    auto sink = std::make_shared<QueuedFrameProcessor>(down, FrameDirection::Downstream);
+    auto pipeline = std::make_shared<Pipeline>(std::vector<FrameProcessorPtr>{std::make_shared<SlowProcessor>(), sink});
+    auto worker = std::make_shared<PipelineWorker>(pipeline, PipelineWorkerOptions{.idle_timeout_secs = std::nullopt});
+    WorkerRunner runner(co_await asio::this_coro::executor, {.handle_sigint = false});
+    co_await runner.add_worker(worker);
+    bool drained = false;
+    size_t texts = 0;
+    worker->add_event_handler("on_pipeline_started", [&](FramePtr) -> Awaitable<void> {
+      co_await worker->queue_frames({std::make_shared<TextFrame>("1"), std::make_shared<TextFrame>("2")});
+      drained = co_await worker->flush_pipeline();
+      for (auto& f : down) texts += is<TextFrame>(f);
+      co_await worker->stop_when_done();
+    });
+    co_await runner.run();
+    BOOST_TEST(drained);
+    BOOST_TEST(texts == 2u);
+  }());
+}
+
+BOOST_AUTO_TEST_CASE(jobs_between_workers) {
+  run_sync([]() -> Awaitable<void> {
+    WorkerRunner runner(co_await asio::this_coro::executor, {.handle_sigint = false});
+    auto helper = std::make_shared<BaseWorker>("helper");
+    helper->register_job("double", [](const BusJobRequestMessage& req) -> Awaitable<std::optional<json::object>> {
+      auto v = req.payload->at("value").as_int64();
+      co_return json::object{{"value", v * 2}};
+    });
+    auto boss = std::make_shared<BaseWorker>("boss");
+    std::optional<JobResult> result;
+    boss->add_event_handler("on_activated", [&](std::optional<json::object>) -> Awaitable<void> {
+      co_await boss->watch_workers({"helper"});
+    });
+    boss->add_event_handler("on_worker_ready", [&](WorkerReadyData d) -> Awaitable<void> {
+      result = co_await boss->request_job("helper", "double", json::object{{"value", 21}}, Seconds(2));
+      co_await runner.end("done");
+    });
+    co_await runner.add_workers({helper, boss});
+    co_await runner.run();
+    BOOST_REQUIRE(result.has_value());
+    BOOST_TEST((result->status == JobStatus::Completed));
+    BOOST_TEST(result->response->at("value").as_int64() == 42);
+  }());
+}
+
+BOOST_AUTO_TEST_SUITE_END()

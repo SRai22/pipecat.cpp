@@ -10,6 +10,8 @@ bool is_cancellation(const std::exception_ptr& e) {
     std::rethrow_exception(e);
   } catch (const boost::system::system_error& se) {
     return se.code() == asio::error::operation_aborted;
+  } catch (const asio::multiple_exceptions& me) {
+    return is_cancellation(me.first_exception());
   } catch (...) {
     return false;
   }
@@ -19,6 +21,8 @@ std::string exception_message(const std::exception_ptr& e) {
   if (!e) return {};
   try {
     std::rethrow_exception(e);
+  } catch (const asio::multiple_exceptions& me) {
+    return exception_message(me.first_exception());
   } catch (const std::exception& ex) {
     return ex.what();
   } catch (...) {
