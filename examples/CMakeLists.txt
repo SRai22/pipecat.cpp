@@ -1,0 +1,8 @@
+file(GLOB PIPECAT_EXAMPLE_DIRS LIST_DIRECTORIES true ${CMAKE_CURRENT_SOURCE_DIR}/*)
+foreach(dir ${PIPECAT_EXAMPLE_DIRS})
+  if(IS_DIRECTORY ${dir} AND EXISTS ${dir}/main.cpp)
+    get_filename_component(name ${dir} NAME)
+    add_executable(example_${name} ${dir}/main.cpp)
+    target_link_libraries(example_${name} PRIVATE pipecat::pipecat)
+  endif()
+endforeach()
