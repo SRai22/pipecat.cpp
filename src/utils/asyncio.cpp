@@ -93,6 +93,13 @@ Awaitable<void> wait_task(const Task& task) {
   while (!task->done) co_await task->done_event.wait();
 }
 
+void request_cancel(const Task& task) {
+  if (task && !task->done) {
+    task->cancel_requested = true;
+    task->signal.emit(asio::cancellation_type::terminal);
+  }
+}
+
 TaskManager::TaskManager(Executor executor) : executor_(std::move(executor)) {}
 
 Task TaskManager::create_task(Awaitable<void> coro, std::string name) {

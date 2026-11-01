@@ -26,13 +26,6 @@ class IdleFrameObserver : public BaseObserver {
   std::vector<FrameTypeTest> types_;
 };
 
-void request_cancel(const Task& task) {
-  if (task && !task->done) {
-    task->cancel_requested = true;
-    task->signal.emit(asio::cancellation_type::terminal);
-  }
-}
-
 }  // namespace
 
 PipelineWorker::PipelineWorker(FrameProcessorPtr pipeline, PipelineWorkerOptions options)

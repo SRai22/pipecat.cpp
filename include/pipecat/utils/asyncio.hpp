@@ -190,6 +190,9 @@ using Task = std::shared_ptr<TaskState>;
 /// Waits for `task` to finish. Never throws the task's own exception.
 Awaitable<void> wait_task(const Task& task);
 
+/// Requests cancellation of `task` without waiting for it to finish.
+void request_cancel(const Task& task);
+
 /// Creates and tracks the tasks of a pipeline, so they can be cancelled and
 /// reported at teardown.
 class TaskManager {

@@ -1,0 +1,165 @@
+#include "pipecat/utils/string.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <chrono>
+#include <format>
+
+namespace pipecat {
+
+std::string trim(std::string_view s) {
+  size_t b = 0, e = s.size();
+  while (b < e && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
+  while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
+  return std::string(s.substr(b, e - b));
+}
+
+bool starts_with(std::string_view s, std::string_view prefix) { return s.substr(0, prefix.size()) == prefix; }
+
+std::string to_lower(std::string_view s) {
+  std::string out(s);
+  for (auto& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return out;
+}
+
+std::string concatenate_aggregated_text(const std::vector<TextPartForConcatenation>& parts) {
+  std::string result;
+  bool last_spaces = false;
+  for (const auto& part : parts) {
+    if (part.text.empty()) continue;
+    if (result.empty()) {
+      result += part.text;
+    } else if (part.includes_inter_part_spaces && last_spaces) {
+      result += part.text;
+    } else if (!part.includes_inter_part_spaces && !last_spaces) {
+      result += " ";
+      result += part.text;
+    } else {
+      // A transition between a run with spacing and one without.
+      if (!std::isspace(static_cast<unsigned char>(result.back())) &&
+          !std::isspace(static_cast<unsigned char>(part.text.front())))
+        result += " ";
+      result += part.text;
+    }
+    last_spaces = part.includes_inter_part_spaces;
+  }
+  return trim(result);
+}
+
+std::string time_now_iso8601() {
+  auto now = std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now());
+  return std::format("{:%Y-%m-%dT%H:%M:%S}Z", now);
+}
+
+namespace {
+
+// Multi-byte sentence enders that never need disambiguation (CJK, Devanagari, ...).
+constexpr std::array<std::string_view, 8> UNAMBIGUOUS_ENDERS = {"。", "！", "？", "；", "।", "؟", "۔", "።"};
+
+constexpr std::array<std::string_view, 24> ABBREVIATIONS = {
+    "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "e.g", "i.e",
+    "inc", "ltd", "co", "corp", "mt", "no", "fig", "approx", "dept", "est", "gen", "gov"};
+
+bool is_latin_ender(char c) { return c == '.' || c == '!' || c == '?' || c == ';'; }
+
+bool is_closing(char c) { return c == '"' || c == '\'' || c == ')' || c == ']'; }
+
+/// Whether the '.' at `pos` ends a sentence rather than an abbreviation or number.
+bool period_ends_sentence(std::string_view text, size_t pos) {
+  // Decimal number: digit '.' digit.
+  if (pos > 0 && pos + 1 < text.size() && std::isdigit(static_cast<unsigned char>(text[pos - 1])) &&
+      std::isdigit(static_cast<unsigned char>(text[pos + 1])))
+    return false;
+  // The word before the period.
+  size_t start = pos;
+  while (start > 0 && !std::isspace(static_cast<unsigned char>(text[start - 1])) && text[start - 1] != '"' &&
+         text[start - 1] != '(')
+    --start;
+  auto word = to_lower(text.substr(start, pos - start));
+  if (word.empty()) return true;
+  // Single letters are initials ("J. Smith").
+  if (word.size() == 1 && std::isalpha(static_cast<unsigned char>(word[0]))) return false;
+  for (auto a : ABBREVIATIONS)
+    if (word == a) return false;
+  return true;
+}
+
+}  // namespace
+
+size_t match_endofsentence(std::string_view text_in) {
+  auto t = text_in;
+  while (!t.empty() && std::isspace(static_cast<unsigned char>(t.back()))) t.remove_suffix(1);
+  if (t.empty()) return 0;
+
+  for (size_t i = 0; i < t.size(); ++i) {
+    for (auto e : UNAMBIGUOUS_ENDERS) {
+      if (t.substr(i, e.size()) == e) return i + e.size();
+    }
+    char c = t[i];
+    if (!is_latin_ender(c)) continue;
+    if (c == '.' && !period_ends_sentence(t, i)) continue;
+    size_t end = i + 1;
+    // Repeated punctuation ("?!", "...") and closing quotes belong to the sentence.
+    while (end < t.size() && (is_latin_ender(t[end]) || is_closing(t[end]))) ++end;
+    if (end == t.size()) return end;
+    if (std::isspace(static_cast<unsigned char>(t[end]))) {
+      // A lowercase continuation after a period is usually not a new sentence.
+      size_t next = end;
+      while (next < t.size() && std::isspace(static_cast<unsigned char>(t[next]))) ++next;
+      if (c == '.' && next < t.size() && std::islower(static_cast<unsigned char>(t[next]))) continue;
+      return end;
+    }
+  }
+  return 0;
+}
+
+namespace {
+constexpr char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+}
+
+std::string base64_encode(std::string_view data) {
+  std::string out;
+  out.reserve((data.size() + 2) / 3 * 4);
+  size_t i = 0;
+  for (; i + 2 < data.size(); i += 3) {
+    uint32_t n = (uint8_t(data[i]) << 16) | (uint8_t(data[i + 1]) << 8) | uint8_t(data[i + 2]);
+    out += B64[(n >> 18) & 63];
+    out += B64[(n >> 12) & 63];
+    out += B64[(n >> 6) & 63];
+    out += B64[n & 63];
+  }
+  if (i < data.size()) {
+    uint32_t n = uint8_t(data[i]) << 16;
+    if (i + 1 < data.size()) n |= uint8_t(data[i + 1]) << 8;
+    out += B64[(n >> 18) & 63];
+    out += B64[(n >> 12) & 63];
+    out += i + 1 < data.size() ? B64[(n >> 6) & 63] : '=';
+    out += '=';
+  }
+  return out;
+}
+
+std::string base64_decode(std::string_view data) {
+  std::array<int, 256> lut;
+  lut.fill(-1);
+  for (int i = 0; i < 64; ++i) lut[static_cast<uint8_t>(B64[i])] = i;
+  lut['-'] = 62;  // URL-safe alphabet too.
+  lut['_'] = 63;
+  std::string out;
+  uint32_t buf = 0;
+  int bits = 0;
+  for (char c : data) {
+    int v = lut[static_cast<uint8_t>(c)];
+    if (v < 0) continue;  // padding, whitespace
+    buf = (buf << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out += static_cast<char>((buf >> bits) & 0xFF);
+    }
+  }
+  return out;
+}
+
+}  // namespace pipecat
