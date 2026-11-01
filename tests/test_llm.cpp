@@ -134,3 +134,42 @@ BOOST_AUTO_TEST_CASE(concatenate_text_parts) {
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+#include "pipecat/services/anthropic/llm.hpp"
+
+BOOST_AUTO_TEST_SUITE(anthropic_adapter)
+
+BOOST_AUTO_TEST_CASE(converts_context_to_messages_api) {
+  json::array messages{
+      json::object{{"role", "system"}, {"content", "Be brief."}},
+      json::object{{"role", "user"}, {"content", "Weather in Paris and Rome?"}},
+      json::object{{"role", "assistant"},
+                   {"tool_calls", json::array{json::object{{"id", "t1"}, {"type", "function"},
+                                                           {"function", json::object{{"name", "w"}, {"arguments", R"({"c":"Paris"})"}}}},
+                                              json::object{{"id", "t2"}, {"type", "function"},
+                                                           {"function", json::object{{"name", "w"}, {"arguments", R"({"c":"Rome"})"}}}}}}},
+      json::object{{"role", "tool"}, {"content", "sunny"}, {"tool_call_id", "t1"}},
+      json::object{{"role", "tool"}, {"content", "rain"}, {"tool_call_id", "t2"}}};
+  LLMContext ctx(messages);
+  AnthropicLLMAdapter adapter;
+  adapter.store_thinking({"t1", "t2"}, json::array{json::object{{"type", "thinking"}, {"thinking", ""}, {"signature", "sig"}}});
+  auto p = adapter.get_llm_invocation_params(ctx, std::nullopt);
+  BOOST_TEST(*p.system_instruction == "Be brief.");
+  BOOST_REQUIRE_EQUAL(p.messages.size(), 3u);
+  auto& assistant = p.messages[1].as_object().at("content").as_array();
+  BOOST_TEST(assistant[0].as_object().at("type").as_string() == "thinking");
+  BOOST_TEST(assistant[1].as_object().at("input").as_object().at("c").as_string() == "Paris");
+  // Both results in one user message.
+  BOOST_TEST(p.messages[2].as_object().at("content").as_array().size() == 2u);
+}
+
+BOOST_AUTO_TEST_CASE(request_drops_sampling_parameters) {
+  AnthropicLLMService llm({.api_key = "x", .settings = json::object{{"temperature", 0.2}}});
+  LLMContext ctx(json::array{json::object{{"role", "user"}, {"content", "hi"}}});
+  auto req = llm.build_request(ctx, true);
+  BOOST_TEST(!req.contains("temperature"));
+  BOOST_TEST(req.at("model").as_string() == "claude-opus-5-5");
+  BOOST_TEST(req.at("output_config").as_object().at("effort").as_string() == "low");
+}
+
+BOOST_AUTO_TEST_SUITE_END()
