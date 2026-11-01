@@ -15,12 +15,14 @@ struct SerializedFrame {
   std::string data;
 };
 
+struct FrameSerializerParams {
+  /// Drop RTVI protocol messages (telephony streams can't carry them).
+  bool ignore_rtvi_messages = true;
+};
+
 class FrameSerializer {
  public:
-  struct Params {
-    /// Drop RTVI protocol messages (telephony streams can't carry them).
-    bool ignore_rtvi_messages = true;
-  };
+  using Params = FrameSerializerParams;
 
   explicit FrameSerializer(Params params = {}) : params_(params) {}
   virtual ~FrameSerializer() = default;

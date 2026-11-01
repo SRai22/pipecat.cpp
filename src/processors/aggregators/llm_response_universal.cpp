@@ -345,7 +345,7 @@ Awaitable<void> LLMAssistantAggregator::process_frame(FramePtr frame, FrameDirec
     co_await trigger_assistant_turn_stopped();
   } else if (auto* text = frame_cast<TextFrame>(frame)) {
     co_await handle_text(*text);
-  } else if (auto* r = frame_cast<LLMRunFrame>(frame)) {
+  } else if (is<LLMRunFrame>(frame)) {
     co_await push_context_frame(FrameDirection::Upstream);
   } else if (auto* a = frame_cast<LLMMessagesAppendFrame>(frame)) {
     add_messages(a->messages);

@@ -31,7 +31,7 @@ class VADAnalyzer {
   /// Voice confidence in [0, 1] for one window of 16-bit mono PCM.
   virtual float voice_confidence(std::string_view buffer) = 0;
 
-  void set_sample_rate(int sample_rate);
+  virtual void set_sample_rate(int sample_rate);
   virtual void set_params(const VADParams& params);
 
   /// Feeds audio and returns the state after it. Runs synchronously; models
@@ -41,6 +41,9 @@ class VADAnalyzer {
   virtual Awaitable<void> cleanup() { co_return; }
 
  protected:
+  /// The state before the window being scored (for model reset policies).
+  VADState vad_state() const { return vad_state_; }
+
   std::optional<int> init_sample_rate_;
   int sample_rate_ = 0;
   VADParams params_;

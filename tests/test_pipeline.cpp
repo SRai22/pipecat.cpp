@@ -132,7 +132,8 @@ BOOST_AUTO_TEST_CASE(flush_pipeline_waits_for_frames) {
     bool drained = false;
     size_t texts = 0;
     worker->add_event_handler("on_pipeline_started", [&](FramePtr) -> Awaitable<void> {
-      co_await worker->queue_frames({std::make_shared<TextFrame>("1"), std::make_shared<TextFrame>("2")});
+      std::vector<FramePtr> frames{std::make_shared<TextFrame>("1"), std::make_shared<TextFrame>("2")};
+      co_await worker->queue_frames(std::move(frames));
       drained = co_await worker->flush_pipeline();
       for (auto& f : down) texts += is<TextFrame>(f);
       co_await worker->stop_when_done();
@@ -154,13 +155,15 @@ BOOST_AUTO_TEST_CASE(jobs_between_workers) {
     auto boss = std::make_shared<BaseWorker>("boss");
     std::optional<JobResult> result;
     boss->add_event_handler("on_activated", [&](std::optional<json::object>) -> Awaitable<void> {
-      co_await boss->watch_workers({"helper"});
+      std::vector<std::string> names{"helper"};
+      co_await boss->watch_workers(names);
     });
     boss->add_event_handler("on_worker_ready", [&](WorkerReadyData d) -> Awaitable<void> {
       result = co_await boss->request_job("helper", "double", json::object{{"value", 21}}, Seconds(2));
       co_await runner.end("done");
     });
-    co_await runner.add_workers({helper, boss});
+    std::vector<std::shared_ptr<BaseWorker>> workers{helper, boss};
+    co_await runner.add_workers(std::move(workers));
     co_await runner.run();
     BOOST_REQUIRE(result.has_value());
     BOOST_TEST((result->status == JobStatus::Completed));

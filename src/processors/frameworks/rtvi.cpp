@@ -257,8 +257,8 @@ Awaitable<void> RTVIProcessor::handle_send_text(const std::string& id, const jso
 RTVIObserver::RTVIObserver(RTVIProcessor& rtvi, RTVIObserverParams params)
     : BaseObserver(default_object_name("RTVIObserver")), rtvi_(rtvi), params_(params) {}
 
-Awaitable<void> RTVIObserver::send_bot_output(const AggregatedTextFrame& frame) {
-  if (trim(frame.text).empty()) co_return;
+void RTVIObserver::bot_output_messages(const AggregatedTextFrame& frame, std::vector<json::object>& out) {
+  if (trim(frame.text).empty()) return;
   bool is_tts = dynamic_cast<const TTSTextFrame*>(&frame) != nullptr;
   auto segment_id = frame.id;
   if (auto* t = dynamic_cast<const TTSTextFrame*>(&frame); t && t->segment_id) segment_id = *t->segment_id;
@@ -278,14 +278,14 @@ Awaitable<void> RTVIObserver::send_bot_output(const AggregatedTextFrame& frame) 
     } else {
       data["spoken_status"] = "new";
     }
-    co_await send(rtvi::message("bot-output", data));
+    out.push_back(rtvi::message("bot-output", data));
   }
   if (is_tts && params_.bot_tts_enabled && frame.text_type != TextType::EXPRESSION_SOUND &&
       frame.text_type != TextType::EXPRESSION_PAUSE)
-    co_await send(rtvi::message("bot-tts-text", json::object{{"text", frame.text}}));
+    out.push_back(rtvi::message("bot-tts-text", json::object{{"text", frame.text}}));
 }
 
-Awaitable<void> RTVIObserver::handle_metrics(const MetricsFrame& frame) {
+json::object RTVIObserver::metrics_message(const MetricsFrame& frame) {
   json::object metrics;
   auto add = [&](const char* key, json::value v) {
     if (!metrics.contains(key)) metrics[key] = json::array();
@@ -300,82 +300,82 @@ Awaitable<void> RTVIObserver::handle_metrics(const MetricsFrame& frame) {
       add(d->type_name(), d->to_json());
     }
   }
-  co_await send(rtvi::message("metrics", metrics));
+  return rtvi::message("metrics", metrics);
 }
 
-Awaitable<void> RTVIObserver::on_push_frame(const FramePushed& data) {
+void RTVIObserver::messages_for(const FramePushed& data, std::vector<json::object>& out) {
   const auto& frame = data.frame;
   // Broadcast frames are reported once, from their downstream copy.
-  if (frame->broadcast_sibling_id && data.direction != FrameDirection::Downstream) co_return;
-  if (is<AudioRawFrame>(frame) || is<InputAudioRawFrame>(frame) || is<OutputAudioRawFrame>(frame)) co_return;
+  if (frame->broadcast_sibling_id && data.direction != FrameDirection::Downstream) return;
+  if (is<AudioRawFrame>(frame) || is<InputAudioRawFrame>(frame) || is<OutputAudioRawFrame>(frame)) return;
   // Messages we push ourselves would otherwise echo.
-  if (is_any<OutputTransportMessageUrgentFrame, OutputTransportMessageFrame>(frame)) co_return;
+  if (is_any<OutputTransportMessageUrgentFrame, OutputTransportMessageFrame>(frame)) return;
 
   if (auto* t = frame_cast<TranscriptionFrame>(frame); t && data.first_push) {
     if (params_.user_input_enabled)
-      co_await send(rtvi::message("user-input", json::object{{"text", t->text},
+      out.push_back(rtvi::message("user-input", json::object{{"text", t->text},
                                                              {"input_type", "transcription"},
                                                              {"timestamp", t->timestamp},
                                                              {"final", true},
                                                              {"user_id", t->user_id}}));
     if (params_.user_transcription_enabled)
-      co_await send(rtvi::message("user-transcription", json::object{{"text", t->text},
+      out.push_back(rtvi::message("user-transcription", json::object{{"text", t->text},
                                                                      {"user_id", t->user_id},
                                                                      {"timestamp", t->timestamp},
                                                                      {"final", true}}));
-    co_return;
+    return;
   }
   if (auto* it = frame_cast<InterimTranscriptionFrame>(frame); it && data.first_push) {
     if (params_.user_input_enabled)
-      co_await send(rtvi::message("user-input", json::object{{"text", it->text},
+      out.push_back(rtvi::message("user-input", json::object{{"text", it->text},
                                                              {"input_type", "transcription"},
                                                              {"timestamp", it->timestamp},
                                                              {"final", false},
                                                              {"user_id", it->user_id}}));
     if (params_.user_transcription_enabled)
-      co_await send(rtvi::message("user-transcription", json::object{{"text", it->text},
+      out.push_back(rtvi::message("user-transcription", json::object{{"text", it->text},
                                                                      {"user_id", it->user_id},
                                                                      {"timestamp", it->timestamp},
                                                                      {"final", false}}));
-    co_return;
+    return;
   }
 
   // Aggregated text is reported as it leaves the output transport (timed
   // with the audio); everything else on its first push.
   if (auto agg = frame_ptr_cast<AggregatedTextFrame>(frame)) {
-    if (!dynamic_cast<BaseOutputTransport*>(data.source)) co_return;
+    if (!dynamic_cast<BaseOutputTransport*>(data.source)) return;
     if (bot_is_speaking_ || agg->skip_tts.value_or(false)) {
-      co_await send_bot_output(*agg);
+      bot_output_messages(*agg, out);
     } else {
       queued_text_.push_back(agg);
     }
-    co_return;
+    return;
   }
-  if (!data.first_push) co_return;
+  if (!data.first_push) return;
 
   if (is<UserStartedSpeakingFrame>(frame) && params_.user_speaking_enabled) {
-    co_await send(rtvi::message("user-started-speaking"));
+    out.push_back(rtvi::message("user-started-speaking"));
   } else if (is<UserStoppedSpeakingFrame>(frame) && params_.user_speaking_enabled) {
-    co_await send(rtvi::message("user-stopped-speaking"));
+    out.push_back(rtvi::message("user-stopped-speaking"));
   } else if (is<VADUserStartedSpeakingFrame>(frame) && params_.vad_user_speaking_enabled) {
-    co_await send(rtvi::message("vad-user-started-speaking"));
+    out.push_back(rtvi::message("vad-user-started-speaking"));
   } else if (is<VADUserStoppedSpeakingFrame>(frame) && params_.vad_user_speaking_enabled) {
-    co_await send(rtvi::message("vad-user-stopped-speaking"));
+    out.push_back(rtvi::message("vad-user-stopped-speaking"));
   } else if (is<BotStartedSpeakingFrame>(frame)) {
-    if (params_.bot_speaking_enabled) co_await send(rtvi::message("bot-started-speaking"));
+    if (params_.bot_speaking_enabled) out.push_back(rtvi::message("bot-started-speaking"));
     while (!queued_text_.empty()) {
-      co_await send_bot_output(*queued_text_.front());
+      bot_output_messages(*queued_text_.front(), out);
       queued_text_.pop_front();
     }
     bot_is_speaking_ = true;
   } else if (is<BotStoppedSpeakingFrame>(frame)) {
-    if (params_.bot_speaking_enabled) co_await send(rtvi::message("bot-stopped-speaking"));
+    if (params_.bot_speaking_enabled) out.push_back(rtvi::message("bot-stopped-speaking"));
     bot_is_speaking_ = false;
   } else if (is<InterruptionFrame>(frame)) {
     queued_text_.clear();
-    co_await send(rtvi::message("bot-interrupted"));
+    out.push_back(rtvi::message("bot-interrupted"));
   } else if (auto* s = frame_cast<RTVISendTextFrame>(frame); s && params_.user_input_enabled) {
-    co_await send(rtvi::message("user-input", json::object{{"text", s->text},
+    out.push_back(rtvi::message("user-input", json::object{{"text", s->text},
                                                            {"input_type", "chat"},
                                                            {"timestamp", time_now_iso8601()},
                                                            {"final", true},
@@ -385,44 +385,50 @@ Awaitable<void> RTVIObserver::on_push_frame(const FramePushed& data) {
     if (!messages.empty() && messages.back().is_object()) {
       auto& last = messages.back().as_object();
       if (str_at(last, "role") == "user")
-        co_await send(rtvi::message("user-llm-text", json::object{{"text", standard_message_text(last)}}));
+        out.push_back(rtvi::message("user-llm-text", json::object{{"text", standard_message_text(last)}}));
     }
   } else if (is<LLMFullResponseStartFrame>(frame) && params_.bot_llm_enabled) {
-    co_await send(rtvi::message("bot-llm-started"));
+    out.push_back(rtvi::message("bot-llm-started"));
   } else if (is<LLMFullResponseEndFrame>(frame) && params_.bot_llm_enabled) {
-    co_await send(rtvi::message("bot-llm-stopped"));
+    out.push_back(rtvi::message("bot-llm-stopped"));
   } else if (auto* llm = frame_cast<LLMTextFrame>(frame); llm && params_.bot_llm_enabled) {
-    co_await send(rtvi::message("bot-llm-text", json::object{{"text", llm->text}}));
+    out.push_back(rtvi::message("bot-llm-text", json::object{{"text", llm->text}}));
     bot_transcription_ += llm->text;
     if (match_endofsentence(bot_transcription_) && !bot_transcription_.empty()) {
-      co_await send(rtvi::message("bot-transcription", json::object{{"text", bot_transcription_}}));
+      out.push_back(rtvi::message("bot-transcription", json::object{{"text", bot_transcription_}}));
       bot_transcription_.clear();
     }
   } else if (is<TTSStartedFrame>(frame) && params_.bot_tts_enabled) {
-    co_await send(rtvi::message("bot-tts-started"));
+    out.push_back(rtvi::message("bot-tts-started"));
   } else if (is<TTSStoppedFrame>(frame) && params_.bot_tts_enabled) {
-    co_await send(rtvi::message("bot-tts-stopped"));
+    out.push_back(rtvi::message("bot-tts-stopped"));
   } else if (auto* m = frame_cast<MetricsFrame>(frame); m && params_.metrics_enabled) {
-    co_await handle_metrics(*m);
+    out.push_back(metrics_message(*m));
   } else if (params_.function_call_events_enabled) {
     if (auto* fs = frame_cast<FunctionCallsStartedFrame>(frame)) {
       for (auto& c : fs->function_calls)
-        co_await send(rtvi::message("llm-function-call-started", json::object{{"function_name", c.function_name}}));
+        out.push_back(rtvi::message("llm-function-call-started", json::object{{"function_name", c.function_name}}));
     } else if (auto* ip = frame_cast<FunctionCallInProgressFrame>(frame)) {
-      co_await send(rtvi::message("llm-function-call-in-progress", json::object{{"tool_call_id", ip->tool_call_id},
+      out.push_back(rtvi::message("llm-function-call-in-progress", json::object{{"tool_call_id", ip->tool_call_id},
                                                                                 {"function_name", ip->function_name},
                                                                                 {"arguments", ip->arguments}}));
     } else if (auto* r = frame_cast<FunctionCallResultFrame>(frame)) {
-      co_await send(rtvi::message("llm-function-call-stopped", json::object{{"tool_call_id", r->tool_call_id},
+      out.push_back(rtvi::message("llm-function-call-stopped", json::object{{"tool_call_id", r->tool_call_id},
                                                                             {"cancelled", false},
                                                                             {"function_name", r->function_name},
                                                                             {"result", r->result}}));
     } else if (auto* fc = frame_cast<FunctionCallCancelFrame>(frame)) {
-      co_await send(rtvi::message("llm-function-call-stopped", json::object{{"tool_call_id", fc->tool_call_id},
+      out.push_back(rtvi::message("llm-function-call-stopped", json::object{{"tool_call_id", fc->tool_call_id},
                                                                             {"cancelled", true},
                                                                             {"function_name", fc->function_name}}));
     }
   }
+}
+
+Awaitable<void> RTVIObserver::on_push_frame(const FramePushed& data) {
+  std::vector<json::object> out;
+  messages_for(data, out);
+  for (auto& m : out) co_await rtvi_.push_transport_message(std::move(m));
 }
 
 }  // namespace pipecat

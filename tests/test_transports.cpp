@@ -206,3 +206,21 @@ BOOST_AUTO_TEST_CASE(websocket_server_echo) {
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+#ifdef PIPECAT_WITH_ONNXRUNTIME
+#include "pipecat/audio/vad/silero.hpp"
+
+BOOST_AUTO_TEST_SUITE(silero)
+
+BOOST_AUTO_TEST_CASE(silence_is_not_speech) {
+  SileroVADAnalyzer vad;
+  vad.set_sample_rate(16000);
+  std::string silence(512 * 2, '\0');
+  float confidence = vad.voice_confidence(silence);
+  BOOST_TEST(confidence < 0.1f);
+  for (int i = 0; i < 20; ++i) BOOST_TEST((vad.analyze_audio(silence) == VADState::Quiet));
+  BOOST_CHECK_THROW(vad.set_sample_rate(44100), std::invalid_argument);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+#endif

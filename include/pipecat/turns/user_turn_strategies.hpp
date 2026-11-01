@@ -39,6 +39,7 @@ class UserTurnStrategyListener {
 class BaseUserTurnStrategy : public BaseObject {
  public:
   using BaseObject::BaseObject;
+  using BaseObject::setup;
   void set_listener(UserTurnStrategyListener* listener) { listener_ = listener; }
 
   virtual Awaitable<void> setup(const FrameProcessorSetup& setup);

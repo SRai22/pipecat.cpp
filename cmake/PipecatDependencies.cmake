@@ -42,3 +42,43 @@ else()
   target_link_libraries(pipecat_deps INTERFACE Boost::headers OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
   target_compile_definitions(pipecat_deps INTERFACE BOOST_ALL_NO_LIB)
 endif()
+
+# ONNX Runtime (Silero VAD). Not in the third-party tree, so the official
+# prebuilt package is fetched.
+option(PIPECAT_WITH_ONNXRUNTIME "Build ONNX-based analyzers (Silero VAD)" ON)
+set(PIPECAT_ONNXRUNTIME_VERSION "1.20.1" CACHE STRING "ONNX Runtime release to fetch")
+if(PIPECAT_WITH_ONNXRUNTIME)
+  if(WIN32)
+    set(_ort_pkg "onnxruntime-win-x64-${PIPECAT_ONNXRUNTIME_VERSION}.zip")
+  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+    set(_ort_pkg "onnxruntime-linux-aarch64-${PIPECAT_ONNXRUNTIME_VERSION}.tgz")
+  else()
+    set(_ort_pkg "onnxruntime-linux-x64-${PIPECAT_ONNXRUNTIME_VERSION}.tgz")
+  endif()
+  FetchContent_Declare(onnxruntime
+    URL "https://github.com/microsoft/onnxruntime/releases/download/v${PIPECAT_ONNXRUNTIME_VERSION}/${_ort_pkg}"
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_MakeAvailable(onnxruntime)
+  add_library(pipecat_onnxruntime SHARED IMPORTED)
+  if(WIN32)
+    set_target_properties(pipecat_onnxruntime PROPERTIES
+      IMPORTED_IMPLIB "${onnxruntime_SOURCE_DIR}/lib/onnxruntime.lib"
+      IMPORTED_LOCATION "${onnxruntime_SOURCE_DIR}/lib/onnxruntime.dll"
+      INTERFACE_INCLUDE_DIRECTORIES "${onnxruntime_SOURCE_DIR}/include")
+  else()
+    set_target_properties(pipecat_onnxruntime PROPERTIES
+      IMPORTED_LOCATION "${onnxruntime_SOURCE_DIR}/lib/libonnxruntime.so"
+      INTERFACE_INCLUDE_DIRECTORIES "${onnxruntime_SOURCE_DIR}/include")
+  endif()
+  target_link_libraries(pipecat_deps INTERFACE pipecat_onnxruntime)
+  target_compile_definitions(pipecat_deps INTERFACE PIPECAT_WITH_ONNXRUNTIME)
+endif()
+
+# Copies runtime DLLs next to an executable (Windows has no rpath).
+function(pipecat_copy_runtime_dlls target)
+  if(WIN32 AND PIPECAT_WITH_ONNXRUNTIME)
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${onnxruntime_SOURCE_DIR}/lib/onnxruntime.dll" $<TARGET_FILE_DIR:${target}>)
+  endif()
+endfunction()

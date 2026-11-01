@@ -120,9 +120,10 @@ class RTVIObserver : public BaseObserver {
   Awaitable<void> on_push_frame(const FramePushed& data) override;
 
  private:
-  Awaitable<void> send(boost::json::object message) { co_await rtvi_.push_transport_message(std::move(message)); }
-  Awaitable<void> send_bot_output(const AggregatedTextFrame& frame);
-  Awaitable<void> handle_metrics(const MetricsFrame& frame);
+  /// The RTVI messages a frame push turns into (and the observer's state change).
+  void messages_for(const FramePushed& data, std::vector<boost::json::object>& out);
+  void bot_output_messages(const AggregatedTextFrame& frame, std::vector<boost::json::object>& out);
+  boost::json::object metrics_message(const MetricsFrame& frame);
 
   RTVIProcessor& rtvi_;
   RTVIObserverParams params_;

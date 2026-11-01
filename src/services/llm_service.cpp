@@ -291,7 +291,8 @@ Awaitable<void> LLMService::timeout_function_call(std::shared_ptr<RunnerItem> ru
       co_await cancel_function_call_tasks([&](const RunnerItem& r) { return r.call.tool_call_id == id; }, "timeout", true);
   if (!cancelled.empty()) co_return;
   co_await broadcast_function_call_cancelled(*runner, true);
-  co_await call_event_handler("on_function_calls_cancelled", std::vector<FunctionCallFromLLM>{runner->call});
+  std::vector<FunctionCallFromLLM> cancelled_calls{runner->call};
+  co_await call_event_handler("on_function_calls_cancelled", cancelled_calls);
 }
 
 }  // namespace pipecat

@@ -14,6 +14,14 @@
 
 namespace pipecat {
 
+struct WorkerRunnerOptions {
+  std::optional<std::string> name;
+  /// Defaults to an in-process AsyncQueueBus.
+  std::unique_ptr<WorkerBus> bus;
+  bool handle_sigint = true;
+  bool handle_sigterm = false;
+};
+
 /// Runs workers until they finish.
 ///
 /// Owns the shared bus and registry and handles SIGINT (and optionally
@@ -23,12 +31,7 @@ namespace pipecat {
 /// Events: on_ready(), on_error(std::string)
 class WorkerRunner : public BaseObject, public BusSubscriber {
  public:
-  struct Options {
-    std::optional<std::string> name;
-    std::unique_ptr<WorkerBus> bus;
-    bool handle_sigint = true;
-    bool handle_sigterm = false;
-  };
+  using Options = WorkerRunnerOptions;
 
   explicit WorkerRunner(Executor executor, Options options = {});
   ~WorkerRunner() override;
@@ -42,7 +45,7 @@ class WorkerRunner : public BaseObject, public BusSubscriber {
   /// Attaches workers to this runner. They start when the runner runs, or
   /// right away if it already is.
   Awaitable<void> add_workers(std::vector<std::shared_ptr<BaseWorker>> workers);
-  Awaitable<void> add_worker(std::shared_ptr<BaseWorker> worker) { co_await add_workers({std::move(worker)}); }
+  Awaitable<void> add_worker(std::shared_ptr<BaseWorker> worker);
 
   /// Runs until every root worker finishes (`auto_end`) or until `end()` /
   /// `cancel()` is called.

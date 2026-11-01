@@ -52,6 +52,11 @@ Awaitable<void> WorkerRunner::add_workers(std::vector<std::shared_ptr<BaseWorker
   }
 }
 
+Awaitable<void> WorkerRunner::add_worker(std::shared_ptr<BaseWorker> worker) {
+  std::vector<std::shared_ptr<BaseWorker>> workers{std::move(worker)};
+  co_await add_workers(std::move(workers));
+}
+
 Awaitable<void> WorkerRunner::run(bool auto_end) {
   logger::debug("WorkerRunner '{}': started running", name());
   auto_end_ = auto_end;
@@ -122,7 +127,7 @@ Awaitable<void> WorkerRunner::on_bus_message(BusMessagePtr message) {
   } else if (auto* c = message_cast<BusCancelMessage>(message)) {
     create_task(cancel(c->reason), "cancel");
   } else if (auto* a = message_cast<BusAddWorkerMessage>(message); a && a->worker) {
-    co_await add_workers({a->worker});
+    co_await add_worker(a->worker);
   } else if (auto* r = message_cast<BusWorkerRegistryMessage>(message)) {
     co_await handle_worker_registry(*r);
   }

@@ -43,6 +43,13 @@ inline constexpr double PAUSE_UNTIL_READY_TIMEOUT_SECS = 5.0;
 /// Timeout for cancelling the input frame processing task.
 inline constexpr double INPUT_TASK_CANCEL_TIMEOUT_SECS = 3.0;
 
+struct FrameProcessorOptions {
+  std::optional<std::string> name;
+  /// Process frames as they are queued, without the input/process tasks.
+  bool enable_direct_mode = false;
+  std::unique_ptr<FrameProcessorMetrics> metrics;
+};
+
 /// Base class for all frame processors in the pipeline.
 ///
 /// Processors are linked into a chain and pass frames to the next (downstream)
@@ -63,11 +70,8 @@ inline constexpr double INPUT_TASK_CANCEL_TIMEOUT_SECS = 3.0;
 /// - on_usable_changed(bool)
 class FrameProcessor : public BaseObject {
  public:
-  struct Options {
-    std::optional<std::string> name;
-    bool enable_direct_mode = false;
-    std::unique_ptr<FrameProcessorMetrics> metrics;
-  };
+  using Options = FrameProcessorOptions;
+  using BaseObject::setup;
 
   /// `type_name` names the processor ("<type_name>#<n>") when `options.name` is unset.
   explicit FrameProcessor(Options options = {}, const char* type_name = "FrameProcessor");

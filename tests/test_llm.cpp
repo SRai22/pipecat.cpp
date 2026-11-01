@@ -26,7 +26,8 @@ class MockLLMService : public LLMService {
     auto& last = context->messages().back().as_object();
     if (call_function_ && last.at("role").as_string() == "user") {
       FunctionCallFromLLM call{"get_weather", "call_1", json::object{{"city", "Paris"}}, context};
-      co_await run_function_calls({call});
+      std::vector<FunctionCallFromLLM> calls{call};
+      co_await run_function_calls(std::move(calls));
     } else {
       co_await push_llm_text("Hi ");
       co_await push_llm_text("there.");

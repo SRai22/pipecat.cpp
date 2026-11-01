@@ -1,0 +1,104 @@
+# pipecat.cpp
+
+A C++20 port of [Pipecat](https://github.com/pipecat-ai/pipecat), the framework
+for real-time voice and multimodal conversational agents. Same architecture and
+names as the Python library: frames flow through a pipeline of frame
+processors, run by workers on a runner.
+
+## Build
+
+Requires CMake 3.24+ and a C++20 compiler (MSVC 2022, GCC 13+/14, Clang 18).
+
+Windows (dependencies come from the read-only third-party tree, default
+`C:/thirdparty`, override with `-DPIPECAT_THIRDPARTY_DIR=...`):
+
+```bash
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release
+```
+
+Linux:
+
+```bash
+sudo apt-get install libboost-all-dev libssl-dev
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+ONNX Runtime (for Silero VAD) is fetched at configure time; turn it off with
+`-DPIPECAT_WITH_ONNXRUNTIME=OFF`.
+
+Run the tests:
+
+```bash
+./build/tests/Release/pipecat_tests
+```
+
+## Dependencies
+
+| Need | Library |
+|---|---|
+| Event loop, coroutines, networking | Boost.Asio, Boost.Beast (header-only) |
+| JSON | Boost.JSON (compiled into the library) |
+| TLS | OpenSSL |
+| Silero VAD | ONNX Runtime (fetched) |
+| Tests | Boost.Test (header-only) |
+
+## Layout
+
+The source tree mirrors the Python package (`src/pipecat/...`):
+
+| Directory | Contents |
+|---|---|
+| `include/pipecat/frames` | All frame types |
+| `include/pipecat/processors` | `FrameProcessor`, aggregators, RTVI, metrics |
+| `include/pipecat/pipeline` | `Pipeline`, `ParallelPipeline`, `PipelineWorker` |
+| `include/pipecat/workers` | `BaseWorker`, `WorkerRunner` |
+| `include/pipecat/bus`, `registry` | Inter-worker bus (local), messages, registry, jobs |
+| `include/pipecat/turns` | User turn strategies and controller |
+| `include/pipecat/audio` | VAD (Silero, energy), resampler, loudness, G.711 |
+| `include/pipecat/services` | `LLMService`, `STTService`, `TTSService`, OpenAI, Deepgram, Cartesia |
+| `include/pipecat/transports` | Base input/output transports, WebSocket server |
+| `include/pipecat/serializers` | Protobuf (pipecat clients), Twilio |
+| `include/pipecat/utils` | asyncio-style runtime, logging, HTTP/WebSocket clients |
+
+## Writing a processor
+
+```cpp
+class ShoutProcessor : public FrameProcessor {
+ public:
+  ShoutProcessor() : FrameProcessor({}, "ShoutProcessor") {}
+
+  Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override {
+    co_await FrameProcessor::process_frame(frame, direction);
+    if (auto* text = frame_cast<TextFrame>(frame)) {
+      // ...
+    }
+    co_await push_frame(frame, direction);
+  }
+};
+```
+
+`Awaitable<T>` is `boost::asio::awaitable<T>`; everything runs on one
+io_context thread, as Python Pipecat runs on one asyncio loop. Cancelling a task
+throws `operation_aborted` at its current `co_await`.
+
+Differences from Python worth knowing:
+
+- Event handlers take the event's arguments only (capture the object if you
+  need it): `worker->add_event_handler("on_pipeline_started", [](FramePtr f) { ... })`.
+- `co_await` is not allowed inside `catch`; the code captures an
+  `std::exception_ptr` and acts after the block. Cancellation is always rethrown.
+- Settings are JSON objects (`{"model": ..., "voice": ...}`) updated with the
+  service's `*UpdateSettingsFrame`.
+
+## Examples
+
+- `examples/hello_pipeline`: a processor in a pipeline, no network.
+- `examples/websocket_voice_bot`: Deepgram -> OpenAI -> Cartesia over a
+  WebSocket with Silero VAD and RTVI. Needs `DEEPGRAM_API_KEY`,
+  `OPENAI_API_KEY`, `CARTESIA_API_KEY`.
+
+## Status
+
+See `progress.md` for what is ported and what remains.

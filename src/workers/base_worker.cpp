@@ -340,7 +340,8 @@ void BaseWorker::handle_job_response(const std::string& source, const std::strin
 
 Awaitable<JobResult> BaseWorker::request_job(const std::string& worker_name, std::optional<std::string> job_name,
                                              std::optional<json::object> payload, std::optional<Seconds> timeout) {
-  auto results = co_await request_job_group({worker_name}, std::move(job_name), std::move(payload), timeout);
+  std::vector<std::string> workers{worker_name};
+  auto results = co_await request_job_group(workers, std::move(job_name), std::move(payload), timeout);
   co_return results.front();
 }
 

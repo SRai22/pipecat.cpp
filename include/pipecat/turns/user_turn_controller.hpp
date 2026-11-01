@@ -38,6 +38,7 @@ class UserTurnController : public BaseObject, public UserTurnStrategyListener {
  public:
   UserTurnController(UserTurnStrategies strategies, double user_turn_stop_timeout = 5.0);
 
+  using BaseObject::setup;
   void set_listener(UserTurnControllerListener* listener) { listener_ = listener; }
   const UserTurnStrategies& strategies() const { return strategies_; }
   bool user_turn() const { return user_turn_; }
