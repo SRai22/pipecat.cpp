@@ -1,5 +1,7 @@
 #include "pipecat/pipeline/worker.hpp"
 
+#include "pipecat/processors/frameworks/rtvi.hpp"
+
 #include <chrono>
 
 namespace pipecat {
@@ -42,6 +44,12 @@ PipelineWorker::PipelineWorker(FrameProcessorPtr pipeline, PipelineWorkerOptions
   }
   if (options_.idle_timeout_secs) {
     observers.push_back(std::make_shared<IdleFrameObserver>(idle_event_, options_.idle_timeout_frames));
+  }
+  if (options_.enable_rtvi) {
+    auto rtvi = std::make_shared<RTVIProcessor>();
+    observers.push_back(rtvi->create_rtvi_observer());
+    rtvi->add_event_handler("on_client_ready", [r = rtvi.get()]() -> Awaitable<void> { co_await r->set_bot_ready(); });
+    rtvi_ = rtvi;
   }
 
   auto push_up = [this](FramePtr f, FrameDirection d) { return source_push_frame(std::move(f), d); };
