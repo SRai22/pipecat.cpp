@@ -1,0 +1,135 @@
+#include <boost/test/unit_test.hpp>
+
+#include "pipecat/processors/aggregators/llm_response_universal.hpp"
+#include "pipecat/services/llm_service.hpp"
+#include "pipecat/tests/utils.hpp"
+
+using namespace pipecat;
+namespace json = boost::json;
+
+namespace {
+
+/// Answers with fixed text, or with a function call when the last message is
+/// from the user and `call_function` is set.
+class MockLLMService : public LLMService {
+ public:
+  explicit MockLLMService(bool call_function = false)
+      : LLMService(json::object{{"model", "mock"}}, {}, std::make_unique<OpenAILLMAdapter>(), "MockLLMService"),
+        call_function_(call_function) {}
+
+  int inferences = 0;
+
+ protected:
+  Awaitable<void> process_context(LLMContextPtr context) override {
+    ++inferences;
+    co_await push_frame(std::make_shared<LLMFullResponseStartFrame>());
+    auto& last = context->messages().back().as_object();
+    if (call_function_ && last.at("role").as_string() == "user") {
+      FunctionCallFromLLM call{"get_weather", "call_1", json::object{{"city", "Paris"}}, context};
+      co_await run_function_calls({call});
+    } else {
+      co_await push_llm_text("Hi ");
+      co_await push_llm_text("there.");
+    }
+    co_await push_frame(std::make_shared<LLMFullResponseEndFrame>());
+  }
+
+ private:
+  bool call_function_;
+};
+
+std::string role_of(const json::value& m) { return std::string(m.as_object().at("role").as_string()); }
+
+}  // namespace
+
+BOOST_AUTO_TEST_SUITE(llm)
+
+BOOST_AUTO_TEST_CASE(user_turn_writes_context_and_runs_llm) {
+  auto context = std::make_shared<LLMContext>();
+  auto user = std::make_shared<LLMUserAggregator>(context);
+  auto t = std::make_shared<TranscriptionFrame>("Hello world", "user", time_now_iso8601());
+  auto result = run_sync(run_test(user, {.frames_to_send = {std::make_shared<VADUserStartedSpeakingFrame>(0.2),
+                                                            t, std::make_shared<VADUserStoppedSpeakingFrame>(0.2),
+                                                            std::make_shared<SleepFrame>(0.9)}}));
+  BOOST_REQUIRE_EQUAL(context->messages().size(), 1u);
+  BOOST_TEST(role_of(context->messages()[0]) == "user");
+  BOOST_TEST(context->messages()[0].as_object().at("content").as_string() == "Hello world");
+  bool saw_context = false, saw_started = false, saw_stopped = false, saw_interruption = false;
+  for (auto& f : result.down) {
+    saw_context |= is<LLMContextFrame>(f);
+    saw_started |= is<UserStartedSpeakingFrame>(f);
+    saw_stopped |= is<UserStoppedSpeakingFrame>(f);
+    saw_interruption |= is<InterruptionFrame>(f);
+  }
+  BOOST_TEST(saw_context);
+  BOOST_TEST(saw_started);
+  BOOST_TEST(saw_stopped);
+  BOOST_TEST(saw_interruption);
+}
+
+BOOST_AUTO_TEST_CASE(assistant_aggregates_llm_response) {
+  auto context = std::make_shared<LLMContext>(json::array{json::object{{"role", "user"}, {"content", "Hi"}}});
+  LLMContextAggregatorPair pair(context);
+  auto llm = std::make_shared<MockLLMService>();
+  auto pipeline = std::make_shared<Pipeline>(std::vector<FrameProcessorPtr>{pair.user(), llm, pair.assistant()});
+  std::optional<AssistantTurnStoppedMessage> stopped;
+  pair.assistant()->add_event_handler("on_assistant_turn_stopped", [&](AssistantTurnStoppedMessage m) { stopped = m; });
+  run_sync(run_test(pipeline, {.frames_to_send = {std::make_shared<LLMRunFrame>(), std::make_shared<SleepFrame>(0.1)}}));
+  BOOST_REQUIRE_EQUAL(context->messages().size(), 2u);
+  BOOST_TEST(role_of(context->messages()[1]) == "assistant");
+  BOOST_TEST(context->messages()[1].as_object().at("content").as_string() == "Hi there.");
+  BOOST_REQUIRE(stopped.has_value());
+  BOOST_TEST(stopped->content == "Hi there.");
+}
+
+BOOST_AUTO_TEST_CASE(function_call_round_trip) {
+  auto context = std::make_shared<LLMContext>(json::array{json::object{{"role", "user"}, {"content", "Weather?"}}});
+  LLMContextAggregatorPair pair(context);
+  auto llm = std::make_shared<MockLLMService>(true);
+  std::string city;
+  llm->register_function("get_weather", [&](FunctionCallParams& p) -> Awaitable<void> {
+    city = std::string(p.arguments.at("city").as_string());
+    co_await p.result_callback(json::object{{"temp", 20}}, std::nullopt);
+  });
+  auto pipeline = std::make_shared<Pipeline>(std::vector<FrameProcessorPtr>{pair.user(), llm, pair.assistant()});
+  run_sync(run_test(pipeline, {.frames_to_send = {std::make_shared<LLMRunFrame>(), std::make_shared<SleepFrame>(0.3)}}));
+
+  BOOST_TEST(city == "Paris");
+  BOOST_TEST(llm->inferences == 2);
+  // user, assistant tool_calls, tool result, assistant text
+  BOOST_REQUIRE_EQUAL(context->messages().size(), 4u);
+  auto& call = context->messages()[1].as_object();
+  BOOST_TEST(call.at("tool_calls").as_array()[0].as_object().at("id").as_string() == "call_1");
+  auto& tool = context->messages()[2].as_object();
+  BOOST_TEST(tool.at("role").as_string() == "tool");
+  BOOST_TEST(tool.at("content").as_string() == R"({"temp":20})");
+  BOOST_TEST(context->messages()[3].as_object().at("content").as_string() == "Hi there.");
+}
+
+BOOST_AUTO_TEST_CASE(function_call_errors_report_failure) {
+  auto context = std::make_shared<LLMContext>(json::array{json::object{{"role", "user"}, {"content", "Weather?"}}});
+  LLMContextAggregatorPair pair(context);
+  auto llm = std::make_shared<MockLLMService>(true);
+  llm->register_function("get_weather", [](FunctionCallParams&) -> Awaitable<void> {
+    throw std::runtime_error("api down");
+    co_return;
+  });
+  auto pipeline = std::make_shared<Pipeline>(std::vector<FrameProcessorPtr>{pair.user(), llm, pair.assistant()});
+  auto result = run_sync(run_test(pipeline, {.frames_to_send = {std::make_shared<LLMRunFrame>(), std::make_shared<SleepFrame>(0.3)}}));
+  auto& tool = context->messages()[2].as_object();
+  BOOST_TEST(std::string(tool.at("content").as_string()).find("failed") != std::string::npos);
+  bool saw_error = false;
+  for (auto& f : result.up) saw_error |= is<ErrorFrame>(f);
+  BOOST_TEST(saw_error);
+}
+
+BOOST_AUTO_TEST_CASE(concatenate_text_parts) {
+  BOOST_TEST(concatenate_aggregated_text({{"Hello", false}, {"world", false}}) == "Hello world");
+  BOOST_TEST(concatenate_aggregated_text({{"Hel", true}, {"lo ", true}, {"there", true}}) == "Hello there");
+  BOOST_TEST(match_endofsentence("Hello there. How") == 12u);
+  BOOST_TEST(match_endofsentence("Dr. Smith is here") == 0u);
+  BOOST_TEST(match_endofsentence("It costs 3.50 dollars.") == 22u);
+  BOOST_TEST(match_endofsentence("no end") == 0u);
+}
+
+BOOST_AUTO_TEST_SUITE_END()

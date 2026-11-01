@@ -725,6 +725,8 @@ struct ServiceMetadataFrame : SystemFrame {
 };
 struct STTMetadataFrame : ServiceMetadataFrame {
   PIPECAT_FRAME(STTMetadataFrame)
+  /// Seconds from the end of speech to the final transcript, 99th percentile.
+  double ttfs_p99_latency = 0.0;
 };
 struct LLMServiceMetadataFrame : ServiceMetadataFrame {
   PIPECAT_FRAME(LLMServiceMetadataFrame)

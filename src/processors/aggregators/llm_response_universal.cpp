@@ -1,0 +1,557 @@
+#include "pipecat/processors/aggregators/llm_response_universal.hpp"
+
+#include "pipecat/clocks/clocks.hpp"
+
+namespace pipecat {
+
+namespace json = boost::json;
+
+namespace {
+constexpr double SPEECH_ACTIVITY_PERIOD = 0.2;
+double monotonic_secs() { return monotonic_ns() / 1e9; }
+}  // namespace
+
+//
+// LLMContextAggregator
+//
+
+LLMContextAggregator::LLMContextAggregator(LLMContextPtr context, std::string role, const char* type_name)
+    : FrameProcessor({}, type_name), context_(std::move(context)), role_(std::move(role)) {}
+
+Awaitable<std::shared_ptr<LLMContextFrame>> LLMContextAggregator::push_context_frame(FrameDirection direction) {
+  auto frame = std::make_shared<LLMContextFrame>(context_);
+  co_await push_frame(frame, direction);
+  co_return frame;
+}
+
+Awaitable<void> LLMContextAggregator::reset() {
+  aggregation_.clear();
+  co_return;
+}
+
+//
+// LLMUserAggregator
+//
+
+LLMUserAggregator::LLMUserAggregator(LLMContextPtr context, LLMUserAggregatorParams params)
+    : LLMContextAggregator(std::move(context), "user", "LLMUserAggregator"),
+      params_(std::move(params)),
+      controller_(std::make_unique<UserTurnController>(params_.user_turn_strategies, params_.user_turn_stop_timeout)) {
+  controller_->set_listener(this);
+  register_event_handler("on_user_turn_started");
+  register_event_handler("on_user_turn_inference_triggered");
+  register_event_handler("on_user_turn_stopped");
+  register_event_handler("on_user_turn_stop_timeout");
+  register_event_handler("on_user_turn_idle");
+  register_event_handler("on_user_turn_message_added");
+}
+
+LLMUserAggregator::~LLMUserAggregator() = default;
+
+Awaitable<void> LLMUserAggregator::setup(const FrameProcessorSetup& setup) {
+  co_await LLMContextAggregator::setup(setup);
+  if (params_.vad_analyzer) params_.vad_analyzer->set_sample_rate(setup.audio_in_sample_rate);
+  co_await controller_->setup(setup);
+}
+
+Awaitable<void> LLMUserAggregator::cleanup() {
+  co_await LLMContextAggregator::cleanup();
+  co_await stop_controllers();
+  co_await controller_->cleanup();
+  if (params_.vad_analyzer) co_await params_.vad_analyzer->cleanup();
+}
+
+Awaitable<void> LLMUserAggregator::start_controllers() {
+  if (params_.vad_analyzer) {
+    co_await broadcast_frame([this]() -> FramePtr {
+      auto f = std::make_shared<SpeechControlParamsFrame>();
+      f->vad_params = params_.vad_analyzer->params();
+      return f;
+    });
+    last_audio_time_ = monotonic_secs();
+    if (params_.audio_idle_timeout > 0 && !audio_idle_task_)
+      audio_idle_task_ = create_task(audio_idle_handler(), "audio_idle");
+  }
+  co_await controller_->start();
+  if (params_.user_idle_timeout > 0 && !user_idle_task_) user_idle_task_ = create_task(user_idle_handler(), "user_idle");
+}
+
+Awaitable<void> LLMUserAggregator::stop_controllers() {
+  if (audio_idle_task_) co_await cancel_task(std::exchange(audio_idle_task_, nullptr));
+  if (user_idle_task_) co_await cancel_task(std::exchange(user_idle_task_, nullptr));
+  co_await controller_->stop();
+}
+
+Awaitable<void> LLMUserAggregator::process_frame(FramePtr frame, FrameDirection direction) {
+  co_await LLMContextAggregator::process_frame(frame, direction);
+
+  if (is<StartFrame>(frame)) {
+    co_await push_frame(frame, direction);
+    co_await start_controllers();
+  } else if (is<EndFrame>(frame)) {
+    co_await push_frame(frame, direction);
+    co_await maybe_emit_user_turn_stopped(true);
+    co_await stop_controllers();
+  } else if (is<CancelFrame>(frame)) {
+    co_await maybe_emit_user_turn_stopped(true);
+    co_await stop_controllers();
+    co_await push_frame(frame, direction);
+  } else if (auto* t = frame_cast<TranscriptionFrame>(frame)) {
+    if (!trim(t->text).empty()) {
+      if (user_turn_start_timestamp_.empty()) user_turn_start_timestamp_ = time_now_iso8601();
+      aggregation_.push_back({t->text, t->includes_inter_frame_spaces});
+    }
+  } else if (is_any<InterimTranscriptionFrame, TranslationFrame, EagerTranscriptionFrame>(frame)) {
+    // Consumed: only final transcriptions make it into the context.
+  } else if (is<LLMRunFrame>(frame)) {
+    co_await push_context_frame();
+  } else if (auto* a = frame_cast<LLMMessagesAppendFrame>(frame)) {
+    add_messages(a->messages);
+    if (a->run_llm.value_or(false)) co_await push_context_frame();
+  } else if (auto* u = frame_cast<LLMMessagesUpdateFrame>(frame)) {
+    set_messages(u->messages);
+    if (u->run_llm.value_or(false)) co_await push_context_frame();
+  } else if (auto* tr = frame_cast<LLMMessagesTransformFrame>(frame)) {
+    if (tr->transform) context_->transform_messages(tr->transform);
+    if (tr->run_llm.value_or(false)) co_await push_context_frame();
+  } else if (auto* st = frame_cast<LLMSetToolsFrame>(frame)) {
+    set_tools(st->tools);
+    co_await push_frame(frame, direction);
+  } else if (auto* tc = frame_cast<LLMSetToolChoiceFrame>(frame)) {
+    set_tool_choice(tc->tool_choice);
+  } else if (is<ProposedUserStartedSpeakingFrame>(frame)) {
+    if (!controller_->resolves_proposed_turn_start_frames()) co_await push_frame(frame, direction);
+  } else if (is<ProposedUserStoppedSpeakingFrame>(frame)) {
+    if (!controller_->resolves_proposed_turn_stop_frames()) co_await push_frame(frame, direction);
+  } else if (auto* v = frame_cast<VADParamsUpdateFrame>(frame)) {
+    if (params_.vad_analyzer) {
+      params_.vad_analyzer->set_params(v->params);
+      auto p = v->params;
+      co_await broadcast_frame([p]() -> FramePtr {
+        auto f = std::make_shared<SpeechControlParamsFrame>();
+        f->vad_params = p;
+        return f;
+      });
+    } else {
+      co_await push_frame(frame, direction);
+    }
+  } else {
+    co_await push_frame(frame, direction);
+  }
+
+  if (params_.vad_analyzer) {
+    if (auto* audio = frame_cast<InputAudioRawFrame>(frame)) co_await handle_audio(*audio);
+  }
+  co_await controller_->process_frame(frame);
+
+  if (is_any<UserStartedSpeakingFrame, BotStartedSpeakingFrame, TranscriptionFrame>(frame)) {
+    waiting_for_user_ = false;
+    user_activity_event_.set();
+  } else if (is<BotStoppedSpeakingFrame>(frame)) {
+    waiting_for_user_ = true;
+    user_activity_event_.set();
+  }
+}
+
+Awaitable<void> LLMUserAggregator::handle_audio(const AudioRawFrame& audio) {
+  last_audio_time_ = monotonic_secs();
+  auto state = params_.vad_analyzer->analyze_audio(audio.audio);
+  if (state != vad_state_ && state != VADState::Starting && state != VADState::Stopping) {
+    vad_state_ = state;
+    if (state == VADState::Speaking) {
+      double secs = params_.vad_analyzer->params().start_secs;
+      co_await queued_broadcast_frame([secs]() -> FramePtr { return std::make_shared<VADUserStartedSpeakingFrame>(secs); });
+    } else if (state == VADState::Quiet) {
+      double secs = params_.vad_analyzer->params().stop_secs;
+      co_await queued_broadcast_frame([secs]() -> FramePtr { return std::make_shared<VADUserStoppedSpeakingFrame>(secs); });
+    }
+  }
+  if (vad_state_ == VADState::Speaking && unix_time() - speech_activity_time_ >= SPEECH_ACTIVITY_PERIOD) {
+    speech_activity_time_ = unix_time();
+    co_await queued_broadcast_frame([]() -> FramePtr { return std::make_shared<UserSpeakingFrame>(); });
+  }
+}
+
+Awaitable<void> LLMUserAggregator::audio_idle_handler() {
+  // A mic muted mid-speech stops the audio; without this the turn would never end.
+  while (true) {
+    double remaining = last_audio_time_ + params_.audio_idle_timeout - monotonic_secs();
+    if (remaining > 0) {
+      co_await sleep(Seconds(remaining));
+      continue;
+    }
+    if (vad_state_ == VADState::Speaking) {
+      logger::warning("{}: no audio received while speaking, forcing speech stop", name());
+      vad_state_ = VADState::Quiet;
+      double secs = params_.vad_analyzer->params().stop_secs;
+      co_await queued_broadcast_frame([secs]() -> FramePtr { return std::make_shared<VADUserStoppedSpeakingFrame>(secs); });
+    }
+    co_await sleep(Seconds(params_.audio_idle_timeout));
+  }
+}
+
+Awaitable<void> LLMUserAggregator::user_idle_handler() {
+  while (true) {
+    bool timed_out = false;
+    try {
+      co_await wait_for(user_activity_event_.wait(), Seconds(params_.user_idle_timeout));
+      user_activity_event_.clear();
+    } catch (const TimeoutError&) {
+      timed_out = true;
+    }
+    if (timed_out && waiting_for_user_) co_await call_event_handler("on_user_turn_idle");
+  }
+}
+
+Awaitable<void> LLMUserAggregator::queued_broadcast_frame(std::function<FramePtr()> make) {
+  // Queued to ourselves so it goes through process_frame (and the turn
+  // controller) and on downstream; the upstream copy is pushed directly.
+  auto down = make();
+  auto up = make();
+  down->broadcast_sibling_id = up->id;
+  up->broadcast_sibling_id = down->id;
+  co_await queue_frame(down);
+  co_await push_frame(up, FrameDirection::Upstream);
+}
+
+Awaitable<void> LLMUserAggregator::reset() { co_await LLMContextAggregator::reset(); }
+
+Awaitable<std::string> LLMUserAggregator::push_aggregation() { co_return co_await push_aggregation_impl(true); }
+
+Awaitable<std::string> LLMUserAggregator::push_aggregation_impl(bool run_llm) {
+  if (aggregation_.empty()) co_return std::string();
+  auto aggregation = aggregation_string();
+  co_await reset();
+  context_->add_message({{"role", role_}, {"content", aggregation}});
+  auto ts = user_turn_start_timestamp_;
+  co_await broadcast_frame([&]() -> FramePtr {
+    auto f = std::make_shared<LLMContextUserTurnFrame>();
+    f->text = aggregation;
+    f->timestamp = ts;
+    return f;
+  });
+  if (run_llm) {
+    auto frame = co_await push_context_frame();
+    co_await controller_->process_frame(frame);
+  }
+  co_await call_event_handler("on_user_turn_message_added", UserTurnMessageAddedMessage{aggregation, ts});
+  co_return aggregation;
+}
+
+Awaitable<void> LLMUserAggregator::maybe_emit_user_turn_stopped(bool on_session_end) {
+  auto segment = co_await push_aggregation_impl(true);
+  auto full = std::exchange(full_user_turn_aggregation_, std::nullopt);
+  std::optional<std::string> content;
+  if (!segment.empty() && full) {
+    content = trim(*full + " " + segment);
+  } else if (full) {
+    content = full;
+  } else if (!segment.empty()) {
+    content = segment;
+  }
+  if (!on_session_end || content) {
+    co_await call_event_handler("on_user_turn_stopped", UserTurnStoppedMessage{content, user_turn_start_timestamp_});
+    user_turn_start_timestamp_.clear();
+  }
+  if (!content && !on_session_end) {
+    waiting_for_user_ = true;
+    user_activity_event_.set();
+  }
+}
+
+Awaitable<void> LLMUserAggregator::on_controller_push_frame(FramePtr frame, FrameDirection direction) {
+  co_await queue_frame(std::move(frame), direction);
+}
+
+Awaitable<void> LLMUserAggregator::on_controller_broadcast_frame(std::function<FramePtr()> make) {
+  co_await queued_broadcast_frame(std::move(make));
+}
+
+Awaitable<void> LLMUserAggregator::on_user_turn_started(BaseUserTurnStartStrategy* strategy, UserTurnStartedParams params) {
+  logger::debug("{}: User started speaking (strategy: {})", name(), strategy ? strategy->name() : "None");
+  user_turn_start_timestamp_ = time_now_iso8601();
+  full_user_turn_aggregation_.reset();
+  if (params.enable_user_speaking_frames) co_await broadcast_frame<UserStartedSpeakingFrame>();
+  waiting_for_user_ = false;
+  user_activity_event_.set();
+  if (params.enable_interruptions) co_await broadcast_interruption();
+  co_await call_event_handler("on_user_turn_started");
+}
+
+Awaitable<void> LLMUserAggregator::on_user_turn_inference_triggered(BaseUserTurnStopStrategy* strategy) {
+  logger::debug("{}: User turn inference triggered (strategy: {})", name(), strategy ? strategy->name() : "None");
+  auto segment = co_await push_aggregation();
+  if (!segment.empty())
+    full_user_turn_aggregation_ = full_user_turn_aggregation_ ? trim(*full_user_turn_aggregation_ + " " + segment) : segment;
+  co_await call_event_handler("on_user_turn_inference_triggered");
+}
+
+Awaitable<void> LLMUserAggregator::on_user_turn_stopped(BaseUserTurnStopStrategy* strategy, UserTurnStoppedParams params) {
+  logger::debug("{}: User stopped speaking (strategy: {})", name(), strategy ? strategy->name() : "None");
+  if (params.enable_user_speaking_frames) co_await broadcast_frame<UserStoppedSpeakingFrame>();
+  co_await maybe_emit_user_turn_stopped(false);
+}
+
+Awaitable<void> LLMUserAggregator::on_user_turn_resumed(UserTurnResumedParams params) {
+  if (!params.inference_triggered) co_return;
+  // The user kept talking after the response started: void it.
+  if (params.enable_interruptions) {
+    co_await broadcast_interruption();
+  } else {
+    co_await broadcast_frame<UserTurnResponseCancelFrame>();
+  }
+}
+
+Awaitable<void> LLMUserAggregator::on_user_turn_stop_timeout() { co_await call_event_handler("on_user_turn_stop_timeout"); }
+
+Awaitable<void> LLMUserAggregator::on_reset_aggregation(BaseUserTurnStartStrategy* strategy) {
+  logger::debug("{}: Resetting aggregation (strategy: {})", name(), strategy ? strategy->name() : "None");
+  co_await reset();
+}
+
+//
+// LLMAssistantAggregator
+//
+
+LLMAssistantAggregator::LLMAssistantAggregator(LLMContextPtr context)
+    : LLMContextAggregator(std::move(context), "assistant", "LLMAssistantAggregator") {
+  register_event_handler("on_assistant_turn_started");
+  register_event_handler("on_assistant_turn_stopped");
+}
+
+Awaitable<void> LLMAssistantAggregator::process_frame(FramePtr frame, FrameDirection direction) {
+  co_await LLMContextAggregator::process_frame(frame, direction);
+
+  if (is<StartFrame>(frame)) {
+    co_await push_frame(frame, direction);
+  } else if (is<InterruptionFrame>(frame)) {
+    co_await trigger_assistant_turn_stopped(true);
+    co_await reset();
+    co_await push_frame(frame, direction);
+  } else if (is_any<EndFrame, CancelFrame>(frame)) {
+    co_await trigger_assistant_turn_stopped(is<CancelFrame>(frame));
+    for (auto& t : context_updated_tasks_) co_await cancel_task(t);
+    context_updated_tasks_.clear();
+    co_await push_frame(frame, direction);
+  } else if (is<LLMAssistantPushAggregationFrame>(frame)) {
+    co_await trigger_assistant_turn_stopped();
+  } else if (auto* tts = frame_cast<TTSStartedFrame>(frame)) {
+    if (tts->append_to_context && assistant_turn_start_timestamp_.empty()) co_await trigger_assistant_turn_started();
+    co_await push_frame(frame, direction);
+  } else if (is<LLMFullResponseStartFrame>(frame)) {
+    context_push_owed_ = false;
+    co_await trigger_assistant_turn_started();
+  } else if (is<LLMFullResponseEndFrame>(frame)) {
+    co_await trigger_assistant_turn_stopped();
+  } else if (auto* text = frame_cast<TextFrame>(frame)) {
+    co_await handle_text(*text);
+  } else if (auto* r = frame_cast<LLMRunFrame>(frame)) {
+    co_await push_context_frame(FrameDirection::Upstream);
+  } else if (auto* a = frame_cast<LLMMessagesAppendFrame>(frame)) {
+    add_messages(a->messages);
+    if (a->run_llm.value_or(false)) co_await push_context_frame(FrameDirection::Upstream);
+  } else if (auto* u = frame_cast<LLMMessagesUpdateFrame>(frame)) {
+    set_messages(u->messages);
+    if (u->run_llm.value_or(false)) co_await push_context_frame(FrameDirection::Upstream);
+  } else if (auto* tr = frame_cast<LLMMessagesTransformFrame>(frame)) {
+    if (tr->transform) context_->transform_messages(tr->transform);
+    if (tr->run_llm.value_or(false)) co_await push_context_frame(FrameDirection::Upstream);
+  } else if (auto* st = frame_cast<LLMSetToolsFrame>(frame)) {
+    set_tools(st->tools);
+  } else if (auto* tc = frame_cast<LLMSetToolChoiceFrame>(frame)) {
+    set_tool_choice(tc->tool_choice);
+  } else if (auto* fs = frame_cast<FunctionCallsStartedFrame>(frame)) {
+    for (auto& c : fs->function_calls) function_calls_in_progress_[c.tool_call_id] = nullptr;
+  } else if (auto* ip = frame_cast<FunctionCallInProgressFrame>(frame)) {
+    co_await handle_function_call_in_progress(*ip);
+  } else if (auto* res = frame_cast<FunctionCallResultFrame>(frame)) {
+    co_await handle_function_call_result(*res);
+  } else if (auto* fc = frame_cast<FunctionCallCancelFrame>(frame)) {
+    co_await handle_function_call_cancel(*fc);
+  } else if (auto* img = frame_cast<UserImageRawFrame>(frame)) {
+    auto mime = img->format ? "image/" + *img->format : std::string("image/jpeg");
+    context_->add_message(LLMContext::create_image_message(img->image, mime, img->text));
+    if (img->run_llm.value_or(true)) co_await push_context_frame(FrameDirection::Upstream);
+  } else {
+    if (is<UserStartedSpeakingFrame>(frame)) user_speaking_ = true;
+    if (is<UserStoppedSpeakingFrame>(frame)) user_speaking_ = false;
+    if (is<BotStartedSpeakingFrame>(frame)) bot_speaking_ = true;
+    bool bot_stopped = is<BotStoppedSpeakingFrame>(frame);
+    if (bot_stopped) bot_speaking_ = false;
+    co_await push_frame(frame, direction);
+    if (bot_stopped && push_context_on_bot_stopped_speaking_ && !user_speaking_) {
+      logger::debug("{}: Bot stopped speaking - pushing deferred context frame!", name());
+      push_context_on_bot_stopped_speaking_ = false;
+      context_push_owed_ = false;
+      co_await push_context_frame(FrameDirection::Upstream);
+    }
+  }
+}
+
+Awaitable<void> LLMAssistantAggregator::handle_text(const TextFrame& frame) {
+  // Transcriptions are the user's words, not the assistant's.
+  if (dynamic_cast<const TranscriptionFrame*>(&frame) || dynamic_cast<const InterimTranscriptionFrame*>(&frame) ||
+      dynamic_cast<const TranslationFrame*>(&frame) || dynamic_cast<const EagerTranscriptionFrame*>(&frame))
+    co_return;
+  if (!frame.append_to_context) co_return;
+  std::string text = frame.text;
+  if (auto* agg = dynamic_cast<const AggregatedTextFrame*>(&frame); agg && agg->raw_text) text = *agg->raw_text;
+  if (text.empty()) co_return;
+  aggregation_.push_back({text, frame.includes_inter_frame_spaces});
+}
+
+Awaitable<std::string> LLMAssistantAggregator::push_aggregation() {
+  if (aggregation_.empty()) co_return std::string();
+  auto aggregation = aggregation_string();
+  co_await reset();
+  context_->add_message({{"role", "assistant"}, {"content", aggregation}});
+  co_await push_context_frame();
+  auto ts = std::make_shared<LLMContextAssistantTimestampFrame>();
+  ts->timestamp = time_now_iso8601();
+  co_await push_frame(ts);
+  co_return aggregation;
+}
+
+Awaitable<void> LLMAssistantAggregator::trigger_assistant_turn_started() {
+  assistant_turn_start_timestamp_ = time_now_iso8601();
+  co_await call_event_handler("on_assistant_turn_started");
+}
+
+Awaitable<void> LLMAssistantAggregator::trigger_assistant_turn_stopped(bool interrupted) {
+  if (assistant_turn_start_timestamp_.empty()) co_return;
+  auto aggregation = co_await push_aggregation();
+  auto ts = assistant_turn_start_timestamp_;
+  co_await call_event_handler("on_assistant_turn_stopped", AssistantTurnStoppedMessage{aggregation, interrupted, ts});
+  if (!aggregation.empty()) {
+    co_await broadcast_frame([&]() -> FramePtr {
+      auto f = std::make_shared<LLMContextAssistantTurnFrame>();
+      f->text = aggregation;
+      f->timestamp = ts;
+      return f;
+    });
+  }
+  assistant_turn_start_timestamp_.clear();
+}
+
+Awaitable<void> LLMAssistantAggregator::handle_function_call_in_progress(const FunctionCallInProgressFrame& frame) {
+  logger::debug("{} FunctionCallInProgressFrame: [{}:{}]", name(), frame.function_name, frame.tool_call_id);
+  context_->add_message(
+      {{"role", "assistant"},
+       {"tool_calls", json::array{json::object{{"id", frame.tool_call_id},
+                                               {"function", json::object{{"name", frame.function_name},
+                                                                         {"arguments", json::serialize(frame.arguments)}}},
+                                               {"type", "function"}}}}});
+  if (frame.cancel_on_interruption) {
+    context_->add_message({{"role", "tool"}, {"content", "IN_PROGRESS"}, {"tool_call_id", frame.tool_call_id}});
+  } else {
+    // An async call: the LLM is told it started and gets the result later.
+    context_->add_message({{"role", "tool"},
+                           {"content", json::serialize(json::object{{"status", "started"}})},
+                           {"tool_call_id", frame.tool_call_id}});
+  }
+  auto copy = std::make_shared<FunctionCallInProgressFrame>(frame);
+  function_calls_in_progress_[frame.tool_call_id] = copy;
+  co_return;
+}
+
+void LLMAssistantAggregator::update_function_call_result(const std::string& tool_call_id, const std::string& result) {
+  for (auto& m : context_->mutable_messages()) {
+    if (!m.is_object()) continue;
+    auto& o = m.as_object();
+    auto* role = o.if_contains("role");
+    auto* id = o.if_contains("tool_call_id");
+    if (role && role->is_string() && role->as_string() == "tool" && id && id->is_string() && id->as_string() == tool_call_id)
+      o["content"] = result;
+  }
+}
+
+Awaitable<void> LLMAssistantAggregator::handle_function_call_result(const FunctionCallResultFrame& frame) {
+  logger::debug("{} FunctionCallResultFrame: [{}:{}]", name(), frame.function_name, frame.tool_call_id);
+  auto it = function_calls_in_progress_.find(frame.tool_call_id);
+  if (it == function_calls_in_progress_.end() || !it->second) {
+    logger::warning("FunctionCallResultFrame tool_call_id [{}] is not running", frame.tool_call_id);
+    co_return;
+  }
+  auto in_progress = it->second;
+  auto group_id = in_progress->group_id;
+  bool is_final = frame.properties ? frame.properties->is_final : true;
+  std::string result = frame.result.is_null() ? "COMPLETED" : json::serialize(frame.result);
+
+  if (is_final) {
+    function_calls_in_progress_.erase(it);
+    if (in_progress->cancel_on_interruption) {
+      update_function_call_result(frame.tool_call_id, result);
+    } else {
+      context_->add_message({{"role", "tool"},
+                             {"content", json::serialize(json::object{{"status", "finished"}, {"result", result}})},
+                             {"tool_call_id", frame.tool_call_id}});
+    }
+  } else {
+    context_->add_message({{"role", "tool"},
+                           {"content", json::serialize(json::object{{"status", "update"}, {"result", result}})},
+                           {"tool_call_id", frame.tool_call_id}});
+  }
+
+  bool run_llm = false;
+  if (!frame.result.is_null()) {
+    if (frame.properties && frame.properties->run_llm) {
+      run_llm = *frame.properties->run_llm;
+    } else if (frame.run_llm) {
+      run_llm = *frame.run_llm;
+    } else if (group_id) {
+      // Run once the whole parallel batch has its results.
+      run_llm = true;
+      for (auto& [id, f] : function_calls_in_progress_)
+        if (f && f->group_id == group_id && id != frame.tool_call_id) run_llm = false;
+    } else {
+      run_llm = true;
+    }
+  }
+  if (run_llm) context_push_owed_ = true;
+  if (context_push_owed_ && !user_speaking_) co_await maybe_push_context();
+
+  if (frame.properties && frame.properties->on_context_updated) {
+    context_updated_tasks_.push_back(create_task(frame.properties->on_context_updated(), "on_context_updated"));
+  }
+}
+
+Awaitable<void> LLMAssistantAggregator::maybe_push_context() {
+  if (has_queued_frame(frame_type<FunctionCallResultFrame>()) || has_queued_frame(frame_type<LLMMessagesAppendFrame>())) {
+    logger::debug("{}: More results or appends queued - deferring context frame push.", name());
+  } else if (bot_speaking_) {
+    logger::debug("{}: Bot is speaking - deferring context frame push.", name());
+    push_context_on_bot_stopped_speaking_ = true;
+  } else {
+    logger::debug("{}: Pushing context frame!", name());
+    push_context_on_bot_stopped_speaking_ = false;
+    context_push_owed_ = false;
+    co_await push_context_frame(FrameDirection::Upstream);
+  }
+}
+
+Awaitable<void> LLMAssistantAggregator::handle_function_call_cancel(const FunctionCallCancelFrame& frame) {
+  logger::debug("{} FunctionCallCancelFrame: [{}:{}]", name(), frame.function_name, frame.tool_call_id);
+  auto it = function_calls_in_progress_.find(frame.tool_call_id);
+  if (it == function_calls_in_progress_.end() || !it->second) co_return;
+  auto call = it->second;
+  if (call->cancel_on_interruption) {
+    update_function_call_result(frame.tool_call_id, "CANCELLED");
+  } else {
+    context_->add_message({{"role", "tool"},
+                           {"content", json::serialize(json::object{{"status", "cancelled"}})},
+                           {"tool_call_id", frame.tool_call_id}});
+  }
+  function_calls_in_progress_.erase(it);
+  if (!frame.run_llm || user_speaking_) co_return;
+  if (call->group_id) {
+    for (auto& [_, f] : function_calls_in_progress_)
+      if (f && f->group_id == call->group_id) co_return;
+  }
+  co_await maybe_push_context();
+}
+
+LLMContextAggregatorPair::LLMContextAggregatorPair(LLMContextPtr context, LLMUserAggregatorParams user_params)
+    : user_(std::make_shared<LLMUserAggregator>(context, std::move(user_params))),
+      assistant_(std::make_shared<LLMAssistantAggregator>(context)) {}
+
+}  // namespace pipecat
