@@ -28,7 +28,17 @@ Awaitable<void> BasePipeline::setup_processors(const std::vector<FrameProcessorP
     };
     tasks.push_back(create_task(run(p, setup), "setup::" + p->name()));
   }
-  for (auto& t : tasks) co_await wait_task(t);
+  // Cancelling setup cancels every processor's setup, as asyncio.gather does.
+  std::exception_ptr error;
+  try {
+    for (auto& t : tasks) co_await wait_task(t);
+  } catch (...) {
+    error = std::current_exception();
+  }
+  if (error) {
+    for (auto& t : tasks) request_cancel(t);
+    std::rethrow_exception(error);
+  }
 }
 
 Awaitable<void> BasePipeline::cleanup_processors(const std::vector<FrameProcessorPtr>& processors) {

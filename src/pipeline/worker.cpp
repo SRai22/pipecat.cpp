@@ -134,9 +134,15 @@ Awaitable<void> PipelineWorker::run(WorkerParams params) {
   if (error && is_cancellation(error)) {
     logger::debug("Pipeline worker {} got cancelled from outside...", name());
     co_await asio::this_coro::reset_cancellation_state();
-    co_await internal_cancel();
-    co_await finished_event_.wait();
-    if (process_push_task_) co_await wait_task(process_push_task_);
+    if (process_push_task_) {
+      co_await internal_cancel();
+      co_await finished_event_.wait();
+      co_await wait_task(process_push_task_);
+    } else {
+      // Cancelled while setting up: nothing would consume a CancelFrame.
+      co_await cancel_tasks();
+      co_await internal_cleanup(true);
+    }
   }
 
   logger::debug("Pipeline worker {} is finishing...", name());

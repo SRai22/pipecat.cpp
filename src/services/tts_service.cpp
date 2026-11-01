@@ -146,10 +146,14 @@ Awaitable<void> TTSService::handle_interruption() {
   if (output_task_) co_await cancel_task(std::exchange(output_task_, nullptr));
   for (auto& [id, ctx] : std::map(contexts_)) co_await on_audio_context_interrupted(id);
   contexts_.clear();
+  // Someone may be waiting for the output to drain (an EndFrame): it now has.
+  for (auto& item : output_queue_.items())
+    if (auto* ev = std::get_if<std::shared_ptr<Event>>(&item)) (*ev)->set();
   output_queue_.clear();
   current_context_.reset();
   aggregator_.reset();
   turn_context_id_.reset();
+  llm_turn_active_ = false;
   start_output_task();
 }
 
@@ -170,6 +174,8 @@ Awaitable<void> TTSService::process_frame(FramePtr frame, FrameDirection directi
   auto* text = frame_cast<TextFrame>(frame);
   bool skip = text && text->skip_tts.value_or(false);
   if (auto* s = frame_cast<LLMFullResponseStartFrame>(frame); s && !s->skip_tts.value_or(false)) {
+    co_await finish_turn();
+    llm_turn_active_ = true;
     turn_context_id_ = create_context_id();
     co_await enqueue_frame(frame);
   } else if (auto* e = frame_cast<LLMFullResponseEndFrame>(frame); e && !e->skip_tts.value_or(false)) {
@@ -177,6 +183,7 @@ Awaitable<void> TTSService::process_frame(FramePtr frame, FrameDirection directi
     co_await stop_text_aggregation_metrics();
     co_await speak_text(rest, TextType::SENTENCE, true);
     co_await finish_turn();
+    llm_turn_active_ = false;
     co_await enqueue_frame(frame);
   } else if (auto* speak = frame_cast<TTSSpeakFrame>(frame)) {
     // Spoken as a turn of its own, even in the middle of an LLM response.
@@ -188,14 +195,17 @@ Awaitable<void> TTSService::process_frame(FramePtr frame, FrameDirection directi
              !is<InputTextRawFrame>(frame)) {
     if (auto* agg = frame_cast<AggregatedTextFrame>(frame)) {
       co_await speak_text(agg->text, agg->text_type, agg->append_to_context);
+      if (!llm_turn_active_) co_await finish_turn();
     } else if (options_.aggregate_sentences) {
       co_await start_text_aggregation_metrics();
       for (auto& sentence : aggregator_.aggregate(text->text)) {
         co_await stop_text_aggregation_metrics();
         co_await speak_text(sentence, TextType::SENTENCE, text->append_to_context);
+        if (!llm_turn_active_) co_await finish_turn();
       }
     } else {
       co_await speak_text(text->text, TextType::TOKEN, text->append_to_context);
+      if (!llm_turn_active_) co_await finish_turn();
     }
   } else if (is<InterruptionFrame>(frame)) {
     co_await handle_interruption();
@@ -238,7 +248,7 @@ Awaitable<void> TTSService::drain_context(std::shared_ptr<AudioContext> ctx) {
     }
     // Until the turn is flushed more sentences may come, however slow the LLM.
     if (timed_out) {
-      if (!ctx->flushed) continue;
+      if (!ctx->flushed && turn_context_id_ == ctx->id) continue;
       logger::debug("{}: context {} produced nothing for {}s, closing it", name(), ctx->id, options_.stop_frame_timeout_s);
       break;
     }

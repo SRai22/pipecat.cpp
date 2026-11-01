@@ -110,6 +110,7 @@ class TTSService : public AIService {
 
   SimpleTextAggregator aggregator_;
   std::optional<std::string> turn_context_id_;
+  bool llm_turn_active_ = false;  ///< Between LLMFullResponseStart and End.
   std::map<std::string, std::shared_ptr<AudioContext>> contexts_;
   Queue<OutputItem> output_queue_;
   Task output_task_;

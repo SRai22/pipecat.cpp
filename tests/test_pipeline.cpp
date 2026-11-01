@@ -199,3 +199,31 @@ BOOST_AUTO_TEST_CASE(end_frame_waits_for_slow_branch) {
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE(worker_lifecycle)
+
+/// Never finishes setting up.
+class HangingSetupProcessor : public FrameProcessor {
+ public:
+  HangingSetupProcessor() : FrameProcessor({}, "HangingSetupProcessor") {}
+  Awaitable<void> setup(const FrameProcessorSetup& setup) override {
+    co_await FrameProcessor::setup(setup);
+    Event never;
+    co_await never.wait();
+  }
+};
+
+BOOST_AUTO_TEST_CASE(cancel_during_setup_finishes) {
+  run_sync([]() -> Awaitable<void> {
+    TaskManager tm(co_await asio::this_coro::executor);
+    auto pipeline = std::make_shared<Pipeline>(std::vector<FrameProcessorPtr>{std::make_shared<HangingSetupProcessor>()});
+    auto worker = std::make_shared<PipelineWorker>(pipeline, PipelineWorkerOptions{.idle_timeout_secs = std::nullopt});
+    auto task = tm.create_task(worker->run(WorkerParams{&tm}), "worker");
+    co_await sleep(Seconds(0.05));
+    co_await tm.cancel_task(task, Seconds(3));
+    BOOST_TEST(task->done);
+    BOOST_TEST(worker->has_finished());
+  }());
+}
+
+BOOST_AUTO_TEST_SUITE_END()

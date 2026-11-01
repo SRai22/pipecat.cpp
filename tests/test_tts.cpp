@@ -109,3 +109,57 @@ BOOST_AUTO_TEST_CASE(interruption_cancels_contexts) {
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE(tts_regressions)
+
+// A streaming TTS that never completes its contexts on its own.
+class StuckTTSService : public TTSService {
+ public:
+  StuckTTSService() : TTSService(json::object{}, {.stop_frame_timeout_s = 30}, "StuckTTSService") {}
+  Awaitable<void> run_tts(const std::string&, const std::string&) override { co_return; }
+  Awaitable<void> flush_audio(const std::string&) override { co_return; }
+};
+
+/// Passes frames on, and interrupts shortly after an EndFrame goes by (as a
+/// user speaking during the bot's last words would).
+class InterruptAfterEnd : public FrameProcessor {
+ public:
+  InterruptAfterEnd() : FrameProcessor({}, "InterruptAfterEnd") {}
+  Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override {
+    co_await FrameProcessor::process_frame(frame, direction);
+    co_await push_frame(frame, direction);
+    if (is<EndFrame>(frame)) create_task(interrupt(), "interrupt");
+  }
+
+ private:
+  Awaitable<void> interrupt() {
+    co_await sleep(Seconds(0.1));
+    co_await push_frame(std::make_shared<InterruptionFrame>());
+  }
+};
+
+BOOST_AUTO_TEST_CASE(interruption_during_end_drain_does_not_hang) {
+  auto pipeline = std::make_shared<Pipeline>(
+      std::vector<FrameProcessorPtr>{std::make_shared<InterruptAfterEnd>(), std::make_shared<StuckTTSService>()});
+  auto start = std::chrono::steady_clock::now();
+  run_sync(run_test(pipeline, {.frames_to_send = {std::make_shared<TTSSpeakFrame>("Hello.")}}));
+  BOOST_TEST((std::chrono::steady_clock::now() - start < std::chrono::seconds(5)));
+}
+
+BOOST_AUTO_TEST_CASE(plain_text_then_llm_response_both_play) {
+  auto tts = std::make_shared<MockTTSService>();
+  std::vector<FramePtr> frames{std::make_shared<TextFrame>("Hi there. How are you? ")};
+  for (auto& f : llm_response({"Fine. ", "Thanks."})) frames.push_back(f);
+  frames.push_back(std::make_shared<SleepFrame>(0.1));
+  auto result = run_sync(run_test(tts, {.frames_to_send = frames}));
+  int audio = 0;
+  bool end_seen = false;
+  for (auto& f : result.down) {
+    audio += is<TTSAudioRawFrame>(f);
+    end_seen |= is<LLMFullResponseEndFrame>(f);
+  }
+  BOOST_TEST(audio >= 3);
+  BOOST_TEST(end_seen);
+}
+
+BOOST_AUTO_TEST_SUITE_END()

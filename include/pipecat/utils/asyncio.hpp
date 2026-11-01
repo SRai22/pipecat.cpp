@@ -9,6 +9,7 @@
 #include <boost/asio.hpp>
 #include <boost/asio/any_completion_handler.hpp>
 #include <boost/asio/experimental/awaitable_operators.hpp>
+#include <boost/asio/experimental/parallel_group.hpp>
 
 #include <chrono>
 #include <cstdint>
@@ -155,22 +156,26 @@ Awaitable<void> sleep(Seconds duration);
 /// operation is cancelled on timeout.
 template <typename T>
 Awaitable<T> wait_for(Awaitable<T> op, Seconds timeout) {
-  using namespace asio::experimental::awaitable_operators;
-  using Result = std::variant<std::conditional_t<std::is_void_v<T>, std::monostate, T>, std::monostate>;
-  asio::steady_timer timer(co_await asio::this_coro::executor);
+  auto ex = co_await asio::this_coro::executor;
+  asio::steady_timer timer(ex);
   timer.expires_after(std::chrono::duration_cast<std::chrono::steady_clock::duration>(timeout));
-  // When both sides fail (e.g. both cancelled), report the operation's error alone.
-  std::exception_ptr error;
-  std::optional<Result> result;
-  try {
-    result.emplace(co_await (std::move(op) || timer.async_wait(asio::use_awaitable)));
-  } catch (const asio::multiple_exceptions& me) {
-    error = me.first_exception();
-  }
-  if (error) std::rethrow_exception(error);
-  if (result->index() == 1) throw TimeoutError();
-  if constexpr (!std::is_void_v<T>) {
-    co_return std::get<0>(std::move(*result));
+  // wait_for_one (not the `||` operator, which waits for a success) so a
+  // failing operation reports its own error right away.
+  auto group = asio::experimental::make_parallel_group(asio::co_spawn(ex, std::move(op), asio::deferred),
+                                                       timer.async_wait(asio::deferred));
+  if constexpr (std::is_void_v<T>) {
+    auto [order, op_error, timer_ec] =
+        co_await group.async_wait(asio::experimental::wait_for_one(), asio::use_awaitable);
+    if (!op_error) co_return;  // Finished, even if the timer fired in the same instant.
+    if (order[0] == 0 || timer_ec) std::rethrow_exception(op_error);
+    throw TimeoutError();
+  } else {
+    auto [order, op_error, value, timer_ec] =
+        co_await group.async_wait(asio::experimental::wait_for_one(), asio::use_awaitable);
+    // A result produced as the timer fired is kept, not dropped.
+    if (!op_error) co_return std::move(value);
+    if (order[0] == 0 || timer_ec) std::rethrow_exception(op_error);
+    throw TimeoutError();
   }
 }
 

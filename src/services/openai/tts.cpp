@@ -20,17 +20,19 @@ Awaitable<void> OpenAITTSService::run_tts(const std::string& text, const std::st
 
   // Chunks can split a 16-bit sample; carry the odd byte to the next chunk.
   std::string carry;
+  Headers headers{{"Authorization", "Bearer " + openai_.api_key}, {"Content-Type", "application/json"}};
   co_await HttpClient::stream(
-      "POST", openai_.base_url + "/audio/speech",
-      {{"Authorization", "Bearer " + openai_.api_key}, {"Content-Type", "application/json"}}, json::serialize(body),
-      [&](std::string_view data) -> Awaitable<void> {
-        carry.append(data);
-        size_t even = carry.size() & ~size_t{1};
-        if (even == 0) co_return;
-        auto frame = std::make_shared<TTSAudioRawFrame>(carry.substr(0, even), OPENAI_TTS_SAMPLE_RATE, 1, context_id);
-        carry.erase(0, even);
-        co_await append_to_audio_context(context_id, frame);
-      });
+      "POST", openai_.base_url + "/audio/speech", std::move(headers), json::serialize(body),
+      [this, &carry, &context_id](std::string_view data) { return on_audio_chunk(carry, data, context_id); });
+}
+
+Awaitable<void> OpenAITTSService::on_audio_chunk(std::string& carry, std::string_view data, const std::string& context_id) {
+  carry.append(data);
+  size_t even = carry.size() & ~size_t{1};
+  if (even == 0) co_return;
+  auto frame = std::make_shared<TTSAudioRawFrame>(carry.substr(0, even), OPENAI_TTS_SAMPLE_RATE, 1, context_id);
+  carry.erase(0, even);
+  co_await append_to_audio_context(context_id, frame);
 }
 
 }  // namespace pipecat

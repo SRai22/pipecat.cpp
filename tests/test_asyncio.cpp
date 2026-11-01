@@ -100,3 +100,36 @@ BOOST_AUTO_TEST_CASE(to_thread_returns_value) {
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE(asyncio_wait_for)
+
+BOOST_AUTO_TEST_CASE(failing_operation_reports_its_error_at_once) {
+  run_sync([]() -> Awaitable<void> {
+    auto failing = []() -> Awaitable<void> {
+      co_await sleep(Seconds(0.01));
+      throw std::runtime_error("boom");
+    };
+    auto start = std::chrono::steady_clock::now();
+    std::string what;
+    try {
+      co_await wait_for(failing(), Seconds(2));
+    } catch (const TimeoutError&) {
+      what = "timeout";
+    } catch (const std::runtime_error& e) {
+      what = e.what();
+    }
+    BOOST_TEST(what == "boom");
+    BOOST_TEST((std::chrono::steady_clock::now() - start < std::chrono::milliseconds(500)));
+  }());
+}
+
+BOOST_AUTO_TEST_CASE(value_is_returned) {
+  run_sync([]() -> Awaitable<void> {
+    Queue<int> q;
+    q.put_nowait(5);
+    int v = co_await wait_for(q.get(), Seconds(1));
+    BOOST_TEST(v == 5);
+  }());
+}
+
+BOOST_AUTO_TEST_SUITE_END()

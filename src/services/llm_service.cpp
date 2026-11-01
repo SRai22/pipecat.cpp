@@ -165,8 +165,10 @@ Awaitable<void> LLMService::run_function_calls(std::vector<FunctionCallFromLLM> 
 Awaitable<void> LLMService::sequential_runner_handler() {
   while (true) {
     auto runner = co_await sequential_queue_.get();
-    function_call_tasks_[runner->call.tool_call_id] = {nullptr, runner};
-    co_await run_function_call(runner);
+    // Each call runs in a task of its own, so it can be cancelled.
+    auto task = create_task(run_function_call(runner), "function_call::" + runner->call.tool_call_id);
+    function_call_tasks_[runner->call.tool_call_id] = {task, runner};
+    co_await wait_task(task);
   }
 }
 

@@ -27,6 +27,8 @@ class OpenAITTSService : public TTSService {
   Awaitable<void> run_tts(const std::string& text, const std::string& context_id) override;
 
  private:
+  Awaitable<void> on_audio_chunk(std::string& carry, std::string_view data, const std::string& context_id);
+
   OpenAITTSOptions openai_;
 };
 

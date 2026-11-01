@@ -173,3 +173,40 @@ BOOST_AUTO_TEST_CASE(request_drops_sampling_parameters) {
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE(sequential_calls)
+
+class SequentialMockLLM : public LLMService {
+ public:
+  SequentialMockLLM()
+      : LLMService(json::object{}, {.run_in_parallel = false}, std::make_unique<OpenAILLMAdapter>(), "SequentialMockLLM") {}
+
+ protected:
+  Awaitable<void> process_context(LLMContextPtr context) override {
+    std::vector<FunctionCallFromLLM> calls{{"slow", "c1", json::object{}, context}, {"slow", "c2", json::object{}, context}};
+    co_await run_function_calls(std::move(calls));
+  }
+};
+
+BOOST_AUTO_TEST_CASE(interruption_cancels_running_sequential_call) {
+  auto llm = std::make_shared<SequentialMockLLM>();
+  int finished = 0;
+  llm->register_function("slow", [&](FunctionCallParams& p) -> Awaitable<void> {
+    co_await sleep(Seconds(5));
+    ++finished;
+    co_await p.result_callback(json::object{}, std::nullopt);
+  });
+  auto context = std::make_shared<LLMContext>(json::array{json::object{{"role", "user"}, {"content", "go"}}});
+  auto start = std::chrono::steady_clock::now();
+  auto result = run_sync(run_test(llm, {.frames_to_send = {std::make_shared<LLMContextFrame>(context),
+                                                           std::make_shared<SleepFrame>(0.1),
+                                                           std::make_shared<InterruptionFrame>(),
+                                                           std::make_shared<SleepFrame>(0.1)}}));
+  BOOST_TEST(finished == 0);
+  bool cancelled = false;
+  for (auto& f : result.down) cancelled |= is<FunctionCallCancelFrame>(f);
+  BOOST_TEST(cancelled);
+  BOOST_TEST((std::chrono::steady_clock::now() - start < std::chrono::seconds(3)));
+}
+
+BOOST_AUTO_TEST_SUITE_END()
