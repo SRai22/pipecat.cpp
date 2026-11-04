@@ -9,6 +9,7 @@
 
 #include <cctype>
 #include <format>
+#include <random>
 #include <stdexcept>
 
 #ifdef _WIN32
@@ -61,6 +62,63 @@ std::string url_encode(std::string_view value) {
   }
   return out;
 }
+
+namespace {
+
+/// A header value with line breaks replaced, so it cannot start another header.
+std::string single_line(std::string_view value) {
+  std::string out(value);
+  for (auto& c : out)
+    if (c == '\r' || c == '\n') c = ' ';
+  return out;
+}
+
+/// Header parameter value (field or file name): quotes and line breaks would end the value early.
+std::string quote_param(std::string_view value) {
+  std::string out;
+  for (char c : value) {
+    if (c == '"') {
+      out += "%22";
+    } else if (c == '\r' || c == '\n') {
+      out += ' ';
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
+std::string random_boundary() {
+  static constexpr char digits[] = "0123456789abcdef";
+  std::random_device rd;
+  std::string out = "----pipecat";
+  for (int i = 0; i < 24; ++i) out += digits[rd() % 16];
+  return out;
+}
+
+}  // namespace
+
+MultipartForm::MultipartForm(std::string boundary) : boundary_(boundary.empty() ? random_boundary() : std::move(boundary)) {}
+
+MultipartForm& MultipartForm::add_field(std::string name, std::string value) {
+  body_ += std::format("--{}\r\nContent-Disposition: form-data; name=\"{}\"\r\n\r\n", boundary_, quote_param(name));
+  body_ += value;
+  body_ += "\r\n";
+  return *this;
+}
+
+MultipartForm& MultipartForm::add_file(std::string name, std::string filename, std::string content_type,
+                                       std::string data) {
+  body_ += std::format("--{}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
+                       boundary_, quote_param(name), quote_param(filename), single_line(content_type));
+  body_ += data;
+  body_ += "\r\n";
+  return *this;
+}
+
+std::string MultipartForm::content_type() const { return "multipart/form-data; boundary=" + boundary_; }
+
+std::string MultipartForm::body() const { return body_ + std::format("--{}--\r\n", boundary_); }
 
 namespace detail {
 

@@ -37,6 +37,26 @@ struct HttpResponse {
   std::string body;
 };
 
+/// Builds a `multipart/form-data` request body: text fields (a name may repeat) and file parts.
+class MultipartForm {
+ public:
+  /// A random boundary is generated when `boundary` is empty.
+  explicit MultipartForm(std::string boundary = {});
+
+  MultipartForm& add_field(std::string name, std::string value);
+  MultipartForm& add_file(std::string name, std::string filename, std::string content_type, std::string data);
+
+  /// "multipart/form-data; boundary=...", for the Content-Type header.
+  std::string content_type() const;
+  /// The encoded body, parts in the order they were added.
+  std::string body() const;
+  const std::string& boundary() const { return boundary_; }
+
+ private:
+  std::string boundary_;
+  std::string body_;
+};
+
 /// Sends HTTP requests. Each request opens its own connection; services
 /// keep long-lived streams on WebSockets.
 class HttpClient {
@@ -55,6 +75,13 @@ class HttpClient {
   static Awaitable<HttpResponse> post_json(std::string url, Headers headers, std::string json_body) {
     headers.emplace_back("Content-Type", "application/json");
     co_return co_await request("POST", std::move(url), std::move(headers), std::move(json_body));
+  }
+
+  /// POSTs a multipart form. Same error behavior as `request()`.
+  static Awaitable<HttpResponse> post_multipart(std::string url, Headers headers, MultipartForm form,
+                                                Seconds timeout = Seconds(30)) {
+    headers.emplace_back("Content-Type", form.content_type());
+    co_return co_await request("POST", std::move(url), std::move(headers), form.body(), timeout);
   }
 };
 
