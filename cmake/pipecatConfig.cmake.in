@@ -1,0 +1,24 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+find_dependency(Boost 1.83)
+find_dependency(OpenSSL)
+
+if(@PIPECAT_WITH_ONNXRUNTIME@)
+  if(NOT TARGET pipecat_onnxruntime)
+    add_library(pipecat_onnxruntime SHARED IMPORTED)
+    set_target_properties(pipecat_onnxruntime PROPERTIES
+      INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@/pipecat_onnxruntime")
+    if(WIN32)
+      set_target_properties(pipecat_onnxruntime PROPERTIES
+        IMPORTED_IMPLIB "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/onnxruntime.lib"
+        IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_BINDIR@/onnxruntime.dll")
+    else()
+      file(GLOB _pipecat_ort "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/libonnxruntime.so")
+      set_target_properties(pipecat_onnxruntime PROPERTIES IMPORTED_LOCATION "${_pipecat_ort}")
+    endif()
+  endif()
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/pipecatTargets.cmake")

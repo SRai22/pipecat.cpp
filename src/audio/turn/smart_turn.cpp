@@ -11,14 +11,11 @@
 #include "pipecat/audio/resamplers/resampler.hpp"
 #include "pipecat/audio/utils.hpp"
 #include "pipecat/clocks/clocks.hpp"
+#include "pipecat/utils/data.hpp"
 #include "pipecat/utils/logger.hpp"
 
 #ifdef PIPECAT_WITH_ONNXRUNTIME
 #include <onnxruntime_cxx_api.h>
-#endif
-
-#ifndef PIPECAT_DATA_DIR
-#define PIPECAT_DATA_DIR "data"
 #endif
 
 namespace pipecat {
@@ -247,7 +244,7 @@ std::vector<float> compute_whisper_log_mel_features(const std::vector<float>& au
 
 std::string LocalSmartTurnAnalyzerV3::default_model_path() {
   if (const char* env = std::getenv("PIPECAT_SMART_TURN_MODEL")) return env;
-  return std::string(PIPECAT_DATA_DIR) + "/smart-turn-v3.2-cpu.onnx";
+  return data_file("smart-turn-v3.2-cpu.onnx");
 }
 
 #ifdef PIPECAT_WITH_ONNXRUNTIME

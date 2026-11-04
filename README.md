@@ -34,6 +34,24 @@ Run the tests:
 ./build/tests/Release/pipecat_tests
 ```
 
+## Using the library
+
+```bash
+cmake --install build --config Release --prefix <prefix>
+```
+
+```cmake
+find_package(pipecat CONFIG REQUIRED)   # needs Boost >= 1.83 and OpenSSL discoverable
+target_link_libraries(app PRIVATE pipecat::pipecat)
+```
+
+The library is static by default. `-DPIPECAT_BUILD_SHARED=ON` builds a shared one, but there is **no ABI
+promise before 1.0**: build the consumer with the same compiler, standard library and Boost version.
+
+Model files (`silero_vad.onnx`, `smart-turn-v3.2-cpu.onnx`) are found, in order, in `$PIPECAT_DATA_DIR`,
+`<exe dir>/../share/pipecat`, `<exe dir>/data`, then the source tree's `data/`. Pass
+`-DPIPECAT_EMBED_SOURCE_DATA_DIR=OFF` when packaging so no source path is compiled in.
+
 ## Dependencies
 
 | Need | Library |

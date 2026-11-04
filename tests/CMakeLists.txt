@@ -27,3 +27,4 @@ add_executable(pipecat_tests
 target_link_libraries(pipecat_tests PRIVATE pipecat::pipecat)
 pipecat_copy_runtime_dlls(pipecat_tests)
 add_test(NAME pipecat_tests COMMAND pipecat_tests)
+target_precompile_headers(pipecat_tests PRIVATE ${PROJECT_SOURCE_DIR}/include/pipecat/frames/frames.hpp)

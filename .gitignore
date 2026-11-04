@@ -1,6 +1,8 @@
 build/
+build-release/
 out/
 .vs/
 build_config.log
 
 .env
+build-pkg/

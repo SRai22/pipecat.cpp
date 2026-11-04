@@ -6,14 +6,11 @@
 #include <stdexcept>
 #include <vector>
 
+#include "pipecat/utils/data.hpp"
 #include "pipecat/utils/logger.hpp"
 
 #ifdef PIPECAT_WITH_ONNXRUNTIME
 #include <onnxruntime_cxx_api.h>
-#endif
-
-#ifndef PIPECAT_DATA_DIR
-#define PIPECAT_DATA_DIR "data"
 #endif
 
 namespace pipecat {
@@ -28,7 +25,7 @@ constexpr int MODEL_RESET_LOW_CONFIDENCE_WINDOWS = 5;
 
 std::string SileroVADAnalyzer::default_model_path() {
   if (const char* env = std::getenv("PIPECAT_SILERO_VAD_MODEL")) return env;
-  return std::string(PIPECAT_DATA_DIR) + "/silero_vad.onnx";
+  return data_file("silero_vad.onnx");
 }
 
 #ifdef PIPECAT_WITH_ONNXRUNTIME
