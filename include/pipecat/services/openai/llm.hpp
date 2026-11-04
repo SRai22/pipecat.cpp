@@ -33,6 +33,14 @@ class OpenAILLMService : public LLMService {
 
   Awaitable<std::optional<std::string>> run_inference(const LLMContext& context, InferenceOptions options = {}) override;
 
+  /// Chat completions with `response_format` `json_schema` (strict) for `options.response_schema`. The
+  /// schema is sent as given, so it must already be valid for strict mode (`additionalProperties`
+  /// false, every property required), and the context should carry no tools.
+  /// Settings such as `reasoning_effort` ride along from the service's settings. `options.timeout_secs`
+  /// bounds the whole request; without it only connecting is bounded.
+  Awaitable<StructuredInferenceResult> run_structured_inference(const LLMContext& context,
+                                                                InferenceOptions options) override;
+
  protected:
   Awaitable<void> process_context(LLMContextPtr context) override;
   std::vector<std::pair<std::string, std::string>> request_headers() const;

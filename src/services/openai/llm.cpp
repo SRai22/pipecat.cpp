@@ -1,5 +1,7 @@
 #include "pipecat/services/openai/llm.hpp"
 
+#include <stdexcept>
+
 #include "pipecat/utils/network.hpp"
 
 namespace pipecat {
@@ -57,6 +59,13 @@ json::object OpenAILLMService::build_chat_completion_params(const LLMContext& co
   if (!inv.tools.empty()) params["tools"] = std::move(inv.tools);
   if (!inv.tool_choice.is_null()) params["tool_choice"] = inv.tool_choice;
   if (overrides.max_tokens) params["max_tokens"] = *overrides.max_tokens;
+  if (overrides.response_schema) {
+    params["response_format"] = json::object{
+        {"type", "json_schema"},
+        {"json_schema", json::object{{"name", overrides.response_schema_name},
+                                     {"strict", true},
+                                     {"schema", *overrides.response_schema}}}};
+  }
   return params;
 }
 
@@ -154,6 +163,52 @@ Awaitable<std::optional<std::string>> OpenAILLMService::run_inference(const LLMC
   auto* content = choices[0].as_object().at("message").as_object().if_contains("content");
   if (!content || !content->is_string()) co_return std::nullopt;
   co_return std::string(content->as_string());
+}
+
+Awaitable<StructuredInferenceResult> OpenAILLMService::run_structured_inference(const LLMContext& context,
+                                                                                InferenceOptions options) {
+  if (!options.response_schema) throw std::invalid_argument(name() + ": run_structured_inference needs a response_schema");
+  auto params = build_chat_completion_params(context, options);
+  params["stream"] = false;
+  params.erase("stream_options");
+  auto url = openai_options_.base_url + "/chat/completions";
+  auto body = json::serialize(params);
+  HttpResponse res;
+  bool timed_out = false;
+  try {
+    if (options.timeout_secs) {
+      res = co_await wait_for(HttpClient::request("POST", url, request_headers(), body), Seconds(*options.timeout_secs));
+    } else {
+      res = co_await HttpClient::request("POST", url, request_headers(), body);
+    }
+  } catch (const TimeoutError&) {
+    timed_out = true;
+  }
+  if (timed_out) throw std::runtime_error(name() + ": request timed out after " + std::to_string(*options.timeout_secs) + " s");
+
+  boost::system::error_code ec;
+  auto parsed_body = json::parse(res.body, ec);
+  if (ec || !parsed_body.is_object()) throw std::runtime_error(name() + ": the response is not a JSON object");
+  auto& root = parsed_body.as_object();
+  StructuredInferenceResult out;
+  out.headers = std::move(res.headers);
+  if (auto* usage = root.if_contains("usage"); usage && usage->is_object()) out.usage = token_usage(usage->as_object());
+
+  auto* choices = root.if_contains("choices");
+  if (!choices || !choices->is_array() || choices->as_array().empty())
+    throw std::runtime_error(name() + ": the response has no choices");
+  auto* first = choices->as_array()[0].is_object() ? choices->as_array()[0].as_object().if_contains("message") : nullptr;
+  if (!first || !first->is_object()) throw std::runtime_error(name() + ": unexpected response shape");
+  auto& message = first->as_object();
+  if (auto* refusal = message.if_contains("refusal"); refusal && refusal->is_string() && !refusal->as_string().empty())
+    throw std::runtime_error(name() + ": the model refused: " + std::string(refusal->as_string()));
+  auto* content = message.if_contains("content");
+  if (!content || !content->is_string() || content->as_string().empty())
+    throw std::runtime_error(name() + ": the response has no content");
+  out.text = std::string(content->as_string());
+  out.parsed = json::parse(out.text, ec);
+  if (ec) throw std::runtime_error(name() + ": the response content is not valid JSON: " + ec.message());
+  co_return out;
 }
 
 }  // namespace pipecat

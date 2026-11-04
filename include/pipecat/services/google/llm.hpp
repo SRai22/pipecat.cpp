@@ -55,6 +55,16 @@ class GeminiLLMService : public LLMService {
   boost::json::object build_request(const LLMContext& context, const InferenceOptions& overrides = {}) const;
   Awaitable<std::optional<std::string>> run_inference(const LLMContext& context, InferenceOptions options = {}) override;
 
+  /// `generateContent` with `responseMimeType` `application/json` and `responseJsonSchema` set to
+  /// `options.response_schema`. The context should carry no tools: Gemini does not accept them
+  /// together with a response schema. The thinking settings, extra request fields (`GeminiLLMOptions::settings`)
+  /// and the system instruction apply as for any request. The whole request is bounded by
+  /// `options.timeout_secs`, 30 s when unset. Usage counts completion tokens as candidates plus
+  /// thoughts, with the thoughts also in `reasoning_tokens`. The headers include
+  /// `x-gemini-service-tier`, which is where Google reports the tier a request was served at.
+  Awaitable<StructuredInferenceResult> run_structured_inference(const LLMContext& context,
+                                                                InferenceOptions options) override;
+
  protected:
   Awaitable<void> process_context(LLMContextPtr context) override;
 

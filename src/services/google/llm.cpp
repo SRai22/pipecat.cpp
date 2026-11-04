@@ -1,6 +1,7 @@
 #include "pipecat/services/google/llm.hpp"
 
 #include <atomic>
+#include <stdexcept>
 
 #include "pipecat/utils/network.hpp"
 #include "pipecat/utils/string.hpp"
@@ -212,6 +213,10 @@ json::object GeminiLLMService::build_request(const LLMContext& context, const In
   auto& cfg = gc.as_object();
   if (auto max = overrides.max_tokens ? overrides.max_tokens : gemini_.max_output_tokens) cfg["maxOutputTokens"] = *max;
   if (gemini_.temperature) cfg["temperature"] = *gemini_.temperature;
+  if (overrides.response_schema) {
+    cfg["responseMimeType"] = "application/json";
+    cfg["responseJsonSchema"] = *overrides.response_schema;
+  }
   json::object thinking;
   if (gemini_.thinking_level) {
     thinking["thinkingLevel"] = *gemini_.thinking_level;
@@ -331,6 +336,66 @@ Awaitable<std::optional<std::string>> GeminiLLMService::run_inference(const LLMC
         if (!(thought && thought->is_bool() && thought->as_bool())) text += str_at(p.as_object(), "text");
       }
   co_return text;
+}
+
+Awaitable<StructuredInferenceResult> GeminiLLMService::run_structured_inference(const LLMContext& context,
+                                                                                InferenceOptions options) {
+  if (!options.response_schema) throw std::invalid_argument(name() + ": run_structured_inference needs a response_schema");
+  constexpr double DEFAULT_TIMEOUT_SECS = 30.0;
+  double timeout = options.timeout_secs.value_or(DEFAULT_TIMEOUT_SECS);
+  auto url = std::format("{}/models/{}:generateContent", gemini_.base_url, setting_string("model", gemini_.model));
+  auto body = json::serialize(build_request(context, options));
+  HttpResponse res;
+  bool timed_out = false;
+  try {
+    res = co_await wait_for(HttpClient::request("POST", url, request_headers(), body), Seconds(timeout));
+  } catch (const TimeoutError&) {
+    timed_out = true;
+  }
+  if (timed_out) throw std::runtime_error(name() + ": request timed out after " + std::to_string(timeout) + " s");
+
+  boost::system::error_code ec;
+  auto parsed_body = json::parse(res.body, ec);
+  if (ec || !parsed_body.is_object()) throw std::runtime_error(name() + ": the response is not a JSON object");
+  auto& root = parsed_body.as_object();
+  StructuredInferenceResult out;
+  out.headers = std::move(res.headers);
+
+  if (auto* um = root.if_contains("usageMetadata"); um && um->is_object()) {
+    auto num = [&](const char* k) -> int64_t {
+      auto* n = um->as_object().if_contains(k);
+      return n && n->is_number() ? n->to_number<int64_t>() : 0;
+    };
+    int64_t thoughts = num("thoughtsTokenCount");
+    out.usage.prompt_tokens = num("promptTokenCount") + num("toolUsePromptTokenCount");
+    out.usage.completion_tokens = num("candidatesTokenCount") + thoughts;
+    out.usage.total_tokens = out.usage.prompt_tokens + out.usage.completion_tokens;
+    out.usage.reasoning_tokens = thoughts;
+  }
+
+  std::string finish_reason;
+  if (auto* cands = root.if_contains("candidates"); cands && cands->is_array() && !cands->as_array().empty()) {
+    if (!cands->as_array()[0].is_object()) throw std::runtime_error(name() + ": unexpected response shape");
+    auto& cand = cands->as_array()[0].as_object();
+    finish_reason = str_at(cand, "finishReason");
+    if (auto* content = cand.if_contains("content"); content && content->is_object())
+      if (auto* parts = content->as_object().if_contains("parts"); parts && parts->is_array())
+        for (auto& p : parts->as_array()) {
+          if (!p.is_object()) continue;
+          auto* thought = p.as_object().if_contains("thought");
+          if (!(thought && thought->is_bool() && thought->as_bool())) out.text += str_at(p.as_object(), "text");
+        }
+  }
+  if (out.text.empty()) {
+    std::string block;
+    if (auto* feedback = root.if_contains("promptFeedback"); feedback && feedback->is_object())
+      block = str_at(feedback->as_object(), "blockReason");
+    throw std::runtime_error(std::format("{}: the response has no text (blockReason={}, finishReason={})", name(), block,
+                                         finish_reason));
+  }
+  out.parsed = json::parse(out.text, ec);
+  if (ec) throw std::runtime_error(name() + ": the response text is not valid JSON: " + ec.message());
+  co_return out;
 }
 
 }  // namespace pipecat

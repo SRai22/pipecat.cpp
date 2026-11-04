@@ -12,6 +12,7 @@
 #include "pipecat/expressive/instructions.hpp"
 #include "pipecat/services/ai_service.hpp"
 #include "pipecat/turns/speculation_gate.hpp"
+#include "pipecat/utils/network.hpp"
 
 namespace pipecat {
 
@@ -54,6 +55,25 @@ struct InferenceOptions {
   std::optional<int> max_tokens;
   /// Replaces the service's system instruction.
   std::optional<std::string> system_instruction;
+  /// A JSON schema the response must follow (structured output). Only `run_structured_inference()`
+  /// uses it.
+  std::optional<boost::json::object> response_schema;
+  /// Name of the schema, for providers that want one (OpenAI's `json_schema.name`).
+  std::string response_schema_name = "response";
+  /// Total time allowed for the request, from sending it to reading the whole response. Unset uses
+  /// the service's own default (none for most; Gemini allows 30 s).
+  std::optional<double> timeout_secs;
+};
+
+/// What a structured inference returns.
+struct StructuredInferenceResult {
+  /// The response text, parsed as JSON.
+  boost::json::value parsed;
+  /// The response text as received.
+  std::string text;
+  LLMTokenUsage usage;
+  /// The HTTP response headers, unmodified (for example Gemini's `x-gemini-service-tier`).
+  Headers headers;
 };
 
 /// Base class for LLM services.
@@ -95,6 +115,14 @@ class LLMService : public AIService {
   /// One-shot inference outside the pipeline (e.g. for summaries). Returns the
   /// response text. The default throws.
   virtual Awaitable<std::optional<std::string>> run_inference(const LLMContext& context, InferenceOptions options = {});
+
+  /// One-shot, non-streaming inference whose response follows `options.response_schema`, outside the
+  /// pipeline. Returns the parsed JSON with the token usage and the response headers. It does not
+  /// touch the pipeline, so several calls may run at once on one service. Throws HttpError for a
+  /// non-2xx response, and std::runtime_error when the response has no text, is not JSON, or the call
+  /// times out. The default throws std::logic_error.
+  virtual Awaitable<StructuredInferenceResult> run_structured_inference(const LLMContext& context,
+                                                                         InferenceOptions options);
 
   std::shared_ptr<ServiceMetadataFrame> service_metadata_frame() override;
   Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override;

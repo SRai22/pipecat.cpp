@@ -2,6 +2,7 @@
 
 #include <format>
 #include <set>
+#include <stdexcept>
 
 #include "pipecat/pipeline/worker.hpp"
 #include "pipecat/utils/string.hpp"
@@ -39,6 +40,11 @@ void LLMService::unregister_function(const std::string& function_name) { functio
 
 bool LLMService::has_function(const std::string& function_name) const {
   return functions_.contains(function_name) || functions_.contains("");
+}
+
+Awaitable<StructuredInferenceResult> LLMService::run_structured_inference(const LLMContext&, InferenceOptions) {
+  throw std::logic_error(name() + ": run_structured_inference is not supported");
+  co_return StructuredInferenceResult{};
 }
 
 Awaitable<std::optional<std::string>> LLMService::run_inference(const LLMContext&, InferenceOptions) {
