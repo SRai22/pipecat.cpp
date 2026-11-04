@@ -9,13 +9,15 @@ processors, run by workers on a runner.
 
 Requires CMake 3.24+ and a C++20 compiler (MSVC 2022, GCC 13+/14, Clang 18).
 
-Windows (dependencies come from the read-only third-party tree, default
-`C:/thirdparty`, override with `-DPIPECAT_THIRDPARTY_DIR=...`):
+Windows (dependencies from [vcpkg](https://vcpkg.io), declared in `vcpkg.json`; needs `VCPKG_ROOT` set):
 
 ```bash
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake
 cmake --build build --config Release
 ```
+
+To use a prebuilt tree instead (`Boost/`, `OpenSSL/` and `zlib/` folders, VC17 x64), pass
+`-DPIPECAT_THIRDPARTY_DIR=<root>`.
 
 Linux:
 

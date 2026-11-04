@@ -1,16 +1,17 @@
 # Resolves pipecat's third-party dependencies into the `pipecat_deps` interface target.
 #
-# Windows: prebuilt libraries from PIPECAT_THIRDPARTY_DIR (read-only, VC17 x64).
-# Linux:   system packages (Boost >= 1.83 headers, OpenSSL).
+# Boost (>= 1.83, headers) and OpenSSL come from find_package: system packages on Linux, vcpkg on
+# Windows (see vcpkg.json). Windows can instead use a prebuilt tree (VC17 x64) with
+# -DPIPECAT_THIRDPARTY_DIR=<root containing Boost/, OpenSSL/ and zlib/>.
 # Gaps in both are fetched with FetchContent.
 
 include(FetchContent)
 
 add_library(pipecat_deps INTERFACE)
 
-if(WIN32)
-  set(PIPECAT_THIRDPARTY_DIR "C:/thirdparty"
-      CACHE PATH "Root of the read-only third-party tree")
+set(PIPECAT_THIRDPARTY_DIR "" CACHE PATH "Optional prebuilt third-party tree for Windows (Boost, OpenSSL, zlib)")
+
+if(WIN32 AND PIPECAT_THIRDPARTY_DIR)
   if(NOT EXISTS "${PIPECAT_THIRDPARTY_DIR}/Boost/boost/version.hpp")
     message(FATAL_ERROR "Boost not found under PIPECAT_THIRDPARTY_DIR=${PIPECAT_THIRDPARTY_DIR}")
   endif()
@@ -41,9 +42,12 @@ else()
   find_package(Threads REQUIRED)
   target_link_libraries(pipecat_deps INTERFACE Boost::headers OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
   target_compile_definitions(pipecat_deps INTERFACE BOOST_ALL_NO_LIB)
+  if(WIN32)
+    target_link_libraries(pipecat_deps INTERFACE ws2_32 mswsock crypt32 advapi32 user32 bcrypt)
+  endif()
 endif()
 
-# ONNX Runtime (Silero VAD). Not in the third-party tree, so the official
+# ONNX Runtime (Silero VAD). Not a system package, so the official
 # prebuilt package is fetched.
 option(PIPECAT_WITH_ONNXRUNTIME "Build ONNX-based analyzers (Silero VAD)" ON)
 set(PIPECAT_ONNXRUNTIME_VERSION "1.20.1" CACHE STRING "ONNX Runtime release to fetch")
