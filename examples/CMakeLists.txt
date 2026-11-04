@@ -1,9 +1,11 @@
-file(GLOB PIPECAT_EXAMPLE_DIRS LIST_DIRECTORIES true ${CMAKE_CURRENT_SOURCE_DIR}/*)
-foreach(dir ${PIPECAT_EXAMPLE_DIRS})
-  if(IS_DIRECTORY ${dir} AND EXISTS ${dir}/main.cpp)
-    get_filename_component(name ${dir} NAME)
-    add_executable(example_${name} ${dir}/main.cpp)
-    target_link_libraries(example_${name} PRIVATE pipecat::pipecat)
-    pipecat_copy_runtime_dlls(example_${name})
-  endif()
+# Examples are listed explicitly; each is a folder with a main.cpp.
+foreach(name
+    hello_pipeline
+    live_checks
+    local_voice_bot
+    websocket_voice_bot
+  )
+  add_executable(example_${name} ${CMAKE_CURRENT_SOURCE_DIR}/${name}/main.cpp)
+  target_link_libraries(example_${name} PRIVATE pipecat::pipecat)
+  pipecat_copy_runtime_dlls(example_${name})
 endforeach()

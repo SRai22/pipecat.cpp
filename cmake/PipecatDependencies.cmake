@@ -91,9 +91,17 @@ endif()
 
 # Copies runtime DLLs next to an executable (Windows has no rpath).
 function(pipecat_copy_runtime_dlls target)
-  if(WIN32 AND PIPECAT_WITH_ONNXRUNTIME)
+  if(NOT WIN32)
+    return()
+  endif()
+  if(PIPECAT_WITH_ONNXRUNTIME)
     add_custom_command(TARGET ${target} POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${onnxruntime_SOURCE_DIR}/lib/onnxruntime.dll" $<TARGET_FILE_DIR:${target}>)
+  endif()
+  if(PIPECAT_BUILD_SHARED)
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:pipecat> $<TARGET_FILE_DIR:${target}>)
   endif()
 endfunction()

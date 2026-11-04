@@ -1,0 +1,15 @@
+target_sources(pipecat PRIVATE
+  ai_service.cpp
+  llm_service.cpp
+  segmented_stt_service.cpp
+  stt_service.cpp
+  tts_service.cpp
+  websocket_service.cpp
+)
+
+add_subdirectory(anthropic)
+add_subdirectory(cartesia)
+add_subdirectory(deepgram)
+add_subdirectory(elevenlabs)
+add_subdirectory(google)
+add_subdirectory(openai)

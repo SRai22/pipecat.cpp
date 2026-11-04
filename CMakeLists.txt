@@ -8,14 +8,22 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(PIPECAT_BUILD_TESTS "Build the unit tests" ON)
 option(PIPECAT_BUILD_EXAMPLES "Build the examples" ON)
+# ON builds a shared library (pipecat.dll on Windows). Not usable on Windows yet: exporting every symbol
+# exceeds the linker's 65535-export limit, so the public API needs explicit export annotations first.
+option(PIPECAT_BUILD_SHARED "Build pipecat as a shared library" OFF)
 
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 include(PipecatDependencies)
 
-file(GLOB_RECURSE PIPECAT_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
-
-add_library(pipecat STATIC ${PIPECAT_SOURCES})
+if(PIPECAT_BUILD_SHARED)
+  add_library(pipecat SHARED)
+  # MSVC exports nothing by default; export every symbol instead of annotating the headers.
+  set_target_properties(pipecat PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+else()
+  add_library(pipecat STATIC)
+endif()
 add_library(pipecat::pipecat ALIAS pipecat)
+add_subdirectory(src)
 target_include_directories(pipecat PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -41,6 +49,6 @@ if(PIPECAT_BUILD_EXAMPLES)
   add_subdirectory(examples)
 endif()
 
-install(TARGETS pipecat ARCHIVE DESTINATION lib)
+install(TARGETS pipecat ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY data/ DESTINATION share/pipecat)
