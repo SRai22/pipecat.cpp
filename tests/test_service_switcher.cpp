@@ -8,7 +8,7 @@
 #include "pipecat/pipeline/service_switcher.hpp"
 #include "pipecat/processors/frameworks/rtvi.hpp"
 #include "pipecat/services/ai_service.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/utils.hpp"
 
 using namespace pipecat;
 namespace json = boost::json;
@@ -92,7 +92,9 @@ RunTestResult run(const Setup& s, std::vector<FramePtr> frames) {
 
 FramePtr speak(const std::string& text = "hi") { return std::make_shared<TTSSpeakFrame>(text); }
 FramePtr switch_to(FrameProcessor* service) { return std::make_shared<ManuallySwitchServiceFrame>(service); }
+/// For frames that no service records, so there is nothing to wait on.
 FramePtr settle() { return std::make_shared<SleepFrame>(0.2); }
+FramePtr until(std::function<bool()> done) { return wait_until_frame(std::move(done)); }
 
 std::shared_ptr<TTSUpdateSettingsFrame> update_for(FrameProcessor* service) {
   auto f = std::make_shared<TTSUpdateSettingsFrame>(json::object{{"voice", "v"}});
@@ -123,7 +125,8 @@ BOOST_AUTO_TEST_CASE(switching_moves_the_traffic_and_swallows_the_switch_frame) 
   auto s = make_setup();
   std::vector<FrameProcessor*> switched;
   s.switcher->strategy().add_event_handler("on_service_switched", [&](FrameProcessor* service) { switched.push_back(service); });
-  auto r = run(s, {speak("a"), switch_to(s.lanes[1].get()), speak("b"), settle()});
+  auto r = run(s, {speak("a"), switch_to(s.lanes[1].get()), speak("b"),
+                   until([&] { return s.lanes[1]->count<TTSSpeakFrame>() == 1u; })});
   BOOST_TEST(s.lanes[0]->count<TTSSpeakFrame>() == 1u);
   BOOST_TEST(s.lanes[1]->count<TTSSpeakFrame>() == 1u);
   BOOST_TEST(s.lanes[2]->count<TTSSpeakFrame>() == 0u);
@@ -147,7 +150,7 @@ BOOST_AUTO_TEST_CASE(a_switch_to_a_service_that_is_not_ours_changes_nothing_and_
 
 BOOST_AUTO_TEST_CASE(system_frames_reach_only_the_active_service) {
   auto s = make_setup();
-  run(s, {std::make_shared<InterruptionFrame>(), settle()});
+  run(s, {std::make_shared<InterruptionFrame>(), until([&] { return s.lanes[0]->count<InterruptionFrame>() == 1u; })});
   BOOST_TEST(s.lanes[0]->count<InterruptionFrame>() == 1u);
   BOOST_TEST(s.lanes[1]->count<InterruptionFrame>() == 0u);
   BOOST_TEST(s.lanes[2]->count<InterruptionFrame>() == 0u);
@@ -155,7 +158,9 @@ BOOST_AUTO_TEST_CASE(system_frames_reach_only_the_active_service) {
 
 BOOST_AUTO_TEST_CASE(a_settings_update_for_an_inactive_service_reaches_it_and_the_rest_see_it_once) {
   auto s = make_setup();
-  auto r = run(s, {update_for(s.lanes[2].get()), settle()});
+  auto r = run(s, {update_for(s.lanes[2].get()), until([&] {
+                     return s.lanes[2]->count<TTSUpdateSettingsFrame>() == 1u && s.lanes[0]->count<TTSUpdateSettingsFrame>() == 1u;
+                   })});
   BOOST_TEST(s.lanes[2]->count<TTSUpdateSettingsFrame>() == 1u);
   BOOST_TEST(s.lanes[1]->count<TTSUpdateSettingsFrame>() == 0u);
   // The active branch carries the original on; the target consumed its copy.
@@ -165,7 +170,8 @@ BOOST_AUTO_TEST_CASE(a_settings_update_for_an_inactive_service_reaches_it_and_th
 
 BOOST_AUTO_TEST_CASE(an_unaddressed_settings_update_reaches_the_active_service_only) {
   auto s = make_setup();
-  auto r = run(s, {std::make_shared<TTSUpdateSettingsFrame>(json::object{{"voice", "v"}}), settle()});
+  auto r = run(s, {std::make_shared<TTSUpdateSettingsFrame>(json::object{{"voice", "v"}}),
+                   until([&] { return s.lanes[0]->count<TTSUpdateSettingsFrame>() == 1u; })});
   BOOST_TEST(s.lanes[0]->count<TTSUpdateSettingsFrame>() == 1u);
   BOOST_TEST(s.lanes[1]->count<TTSUpdateSettingsFrame>() == 0u);
   BOOST_TEST(s.lanes[2]->count<TTSUpdateSettingsFrame>() == 0u);
@@ -176,14 +182,17 @@ BOOST_AUTO_TEST_CASE(a_settings_update_that_opts_in_reaches_every_service_and_le
   auto s = make_setup();
   auto update = std::make_shared<TTSUpdateSettingsFrame>(json::object{{"voice", "v"}});
   update->reach_inactive_services = true;
-  auto r = run(s, {update, settle()});
+  auto r = run(s, {update, until([&] {
+                     return std::ranges::all_of(s.lanes, [](auto& lane) { return lane->template count<TTSUpdateSettingsFrame>() == 1u; });
+                   })});
   for (auto& lane : s.lanes) BOOST_TEST(lane->count<TTSUpdateSettingsFrame>() == 1u);
   BOOST_TEST(count_in<TTSUpdateSettingsFrame>(r.down) == 1u);
 }
 
 BOOST_AUTO_TEST_CASE(frames_arrive_in_the_order_they_were_sent_across_a_switch) {
   auto s = make_setup();
-  run(s, {switch_to(s.lanes[1].get()), update_for(s.lanes[1].get()), speak("a"), settle()});
+  run(s, {switch_to(s.lanes[1].get()), update_for(s.lanes[1].get()), speak("a"),
+          until([&] { return s.lanes[1]->count<TTSSpeakFrame>() == 1u; })});
   auto types = s.lanes[1]->received_types();
   // The switch asks the newly active service for its metadata first; then the traffic in sending order.
   std::vector<std::string> expected{"ServiceSwitcherRequestMetadataFrame", "TTSUpdateSettingsFrame", "TTSSpeakFrame"};
@@ -196,7 +205,7 @@ BOOST_AUTO_TEST_CASE(a_server_message_between_queued_frames_jumps_the_queue_and_
   // speech queued before it, so it goes to the service active when it arrives (lane0), not the new one.
   auto s = make_setup();
   run(s, {switch_to(s.lanes[1].get()), update_for(s.lanes[1].get()), std::make_shared<RTVIServerMessageFrame>(), speak("a"),
-          settle()});
+          until([&] { return s.lanes[1]->count<TTSSpeakFrame>() == 1u && s.lanes[0]->count<RTVIServerMessageFrame>() == 1u; })});
   std::vector<std::string> expected{"ServiceSwitcherRequestMetadataFrame", "TTSUpdateSettingsFrame", "TTSSpeakFrame"};
   BOOST_TEST(s.lanes[1]->received_types() == expected, boost::test_tools::per_element());
   BOOST_TEST(s.lanes[0]->count<RTVIServerMessageFrame>() == 1u);
@@ -225,7 +234,7 @@ BOOST_AUTO_TEST_CASE(switching_back_and_reselecting_work_and_end_reaches_every_s
   int switches = 0;
   s.switcher->strategy().add_event_handler("on_service_switched", [&](FrameProcessor*) { ++switches; });
   run(s, {speak("a"), switch_to(s.lanes[1].get()), speak("b"), switch_to(s.lanes[0].get()), speak("c"),
-          switch_to(s.lanes[0].get()), settle()});
+          switch_to(s.lanes[0].get()), until([&] { return switches == 3; })});
   BOOST_TEST(s.lanes[0]->count<TTSSpeakFrame>() == 2u);
   BOOST_TEST(s.lanes[1]->count<TTSSpeakFrame>() == 1u);
   BOOST_TEST(s.lanes[2]->count<TTSSpeakFrame>() == 0u);

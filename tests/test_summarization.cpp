@@ -2,7 +2,7 @@
 
 #include "pipecat/processors/aggregators/llm_context_summarizer.hpp"
 #include "pipecat/services/llm_service.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/utils.hpp"
 #include "pipecat/utils/context/llm_context_summarization.hpp"
 
 using namespace pipecat;

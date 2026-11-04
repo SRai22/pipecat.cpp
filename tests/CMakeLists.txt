@@ -24,7 +24,25 @@ add_executable(pipecat_tests
   test_turns.cpp
   test_vad_processor.cpp
 )
-target_link_libraries(pipecat_tests PRIVATE pipecat::pipecat)
+target_link_libraries(pipecat_tests PRIVATE pipecat::pipecat pipecat_testing)
 pipecat_copy_runtime_dlls(pipecat_tests)
-add_test(NAME pipecat_tests COMMAND pipecat_tests)
 target_precompile_headers(pipecat_tests PRIVATE ${PROJECT_SOURCE_DIR}/include/pipecat/frames/frames.hpp)
+
+# Link the compiled Boost.Test library when there is one (system Boost); otherwise (the Windows
+# third-party tree ships headers only) compile the header-only runner into main.cpp.
+if(NOT WIN32)
+  find_package(Boost 1.83 QUIET COMPONENTS unit_test_framework)
+endif()
+if(TARGET Boost::unit_test_framework)
+  target_link_libraries(pipecat_tests PRIVATE Boost::unit_test_framework)
+  get_target_property(_boost_test_type Boost::unit_test_framework TYPE)
+  if(_boost_test_type STREQUAL "SHARED_LIBRARY")
+    target_compile_definitions(pipecat_tests PRIVATE BOOST_TEST_DYN_LINK)
+  endif()
+else()
+  target_compile_definitions(pipecat_tests PRIVATE PIPECAT_BOOST_TEST_INCLUDED)
+endif()
+
+# One ctest entry per test case.
+include(PipecatDiscoverTests)
+pipecat_discover_boost_tests(pipecat_tests)

@@ -8,7 +8,7 @@
 #include "pipecat/audio/utils.hpp"
 #include "pipecat/serializers/protobuf.hpp"
 #include "pipecat/serializers/twilio.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/utils.hpp"
 #include "pipecat/transports/base_output.hpp"
 #include "pipecat/transports/websocket/connection.hpp"
 #include "pipecat/transports/websocket/server.hpp"

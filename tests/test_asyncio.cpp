@@ -1,6 +1,6 @@
 #include <boost/test/unit_test.hpp>
 
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/utils.hpp"
 #include "pipecat/utils/asyncio.hpp"
 
 using namespace pipecat;

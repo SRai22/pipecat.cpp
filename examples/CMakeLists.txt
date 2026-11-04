@@ -9,3 +9,6 @@ foreach(name
   target_link_libraries(example_${name} PRIVATE pipecat::pipecat)
   pipecat_copy_runtime_dlls(example_${name})
 endforeach()
+
+# Uses the mock servers and the loopback transport.
+target_link_libraries(example_live_checks PRIVATE pipecat_testing)

@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "pipecat/processors/aggregators/llm_response_universal.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/utils.hpp"
 
 using namespace pipecat;
 namespace json = boost::json;

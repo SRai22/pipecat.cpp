@@ -5,7 +5,7 @@
 #include "pipecat/expressive/instructions.hpp"
 #include "pipecat/services/openai/llm.hpp"
 #include "pipecat/services/tts_service.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/utils.hpp"
 
 using namespace pipecat;
 namespace json = boost::json;

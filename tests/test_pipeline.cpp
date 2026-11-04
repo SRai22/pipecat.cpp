@@ -1,7 +1,7 @@
 #include <boost/test/unit_test.hpp>
 
 #include "pipecat/pipeline/parallel_pipeline.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/utils.hpp"
 #include "pipecat/workers/runner.hpp"
 
 using namespace pipecat;

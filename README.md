@@ -31,8 +31,13 @@ configure time; turn them off with `-DPIPECAT_WITH_ONNXRUNTIME=OFF` and `-DPIPEC
 Run the tests:
 
 ```bash
-./build/tests/Release/pipecat_tests
+ctest --test-dir build -C Release --output-on-failure   # one ctest entry per test case
+ctest --test-dir build -R service_switcher -j4          # a subset, in parallel
 ```
+
+Test helpers (mock HTTP/WebSocket servers, loopback transport, `run_test`) live in `tests/support` and are
+not part of the installed library. In tests, wait for expected events with `wait_until` /
+`wait_until_frame` instead of a fixed sleep.
 
 ## Using the library
 

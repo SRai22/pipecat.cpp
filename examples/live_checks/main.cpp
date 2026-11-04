@@ -15,7 +15,7 @@
 #include "pipecat/services/elevenlabs/tts.hpp"
 #include "pipecat/services/google/llm.hpp"
 #include "pipecat/services/openai/llm.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/utils.hpp"
 #include "pipecat/workers/runner.hpp"
 
 using namespace pipecat;

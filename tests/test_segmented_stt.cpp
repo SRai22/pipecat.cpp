@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "pipecat/services/segmented_stt_service.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/utils.hpp"
 
 using namespace pipecat;
 

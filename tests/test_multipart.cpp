@@ -1,8 +1,8 @@
 #include <boost/test/unit_test.hpp>
 
 #include "multipart_parse.hpp"
-#include "pipecat/tests/mock_http_server.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/mock_http_server.hpp"
+#include "pipecat/testing/utils.hpp"
 #include "pipecat/utils/errors.hpp"
 #include "pipecat/utils/network.hpp"
 

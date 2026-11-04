@@ -2,7 +2,7 @@
 
 #include "pipecat/services/elevenlabs/stt.hpp"
 #include "pipecat/services/google/llm.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/utils.hpp"
 
 using namespace pipecat;
 namespace json = boost::json;

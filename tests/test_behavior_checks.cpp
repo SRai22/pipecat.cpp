@@ -7,7 +7,7 @@
 
 #include "pipecat/pipeline/pipeline.hpp"
 #include "pipecat/services/tts_service.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/utils.hpp"
 
 using namespace pipecat;
 namespace json = boost::json;

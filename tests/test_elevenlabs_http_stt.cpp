@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <string>
@@ -7,8 +8,8 @@
 
 #include "multipart_parse.hpp"
 #include "pipecat/services/elevenlabs/stt.hpp"
-#include "pipecat/tests/mock_http_server.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/mock_http_server.hpp"
+#include "pipecat/testing/utils.hpp"
 
 using namespace pipecat;
 using namespace pipecat_test;
@@ -232,9 +233,20 @@ BOOST_AUTO_TEST_CASE(a_subclass_can_wrap_transcribe) {
 
 BOOST_AUTO_TEST_CASE(settings_are_read_for_every_request) {
   auto frames = one_utterance();
-  frames.push_back(std::make_shared<SleepFrame>(0.1));
+  auto count_of = [](const RunTestResult& r, auto is_type) { return std::count_if(r.down.begin(), r.down.end(), is_type); };
+  frames.push_back(wait_until_frame([=](const RunTestResult& r) {
+    return count_of(r, [](const FramePtr& f) { return is<TranscriptionFrame>(f); }) >= 1;
+  }));
   frames.push_back(std::make_shared<STTUpdateSettingsFrame>(json::object{{"language", "fr"}, {"model", "scribe_v3"}}));
-  frames.push_back(std::make_shared<SleepFrame>(0.5));
+  // A data frame queued behind the update comes out only after the service has handled the update.
+  frames.push_back(std::make_shared<TextFrame>("marker"));
+  frames.push_back(wait_until_frame([=](const RunTestResult& r) {
+    // A TranscriptionFrame is a TextFrame too, so match on the text.
+    return count_of(r, [](const FramePtr& f) {
+             auto* t = frame_cast<TextFrame>(f);
+             return t && t->text == "marker";
+           }) >= 1;
+  }));
   for (auto& f : one_utterance()) frames.push_back(f);
   auto run = run_sync(run_utterance(text_response(R"({"text":"ok"})"), ElevenLabsSTTOptions{}, frames));
   BOOST_REQUIRE_EQUAL(run.requests.size(), 2u);

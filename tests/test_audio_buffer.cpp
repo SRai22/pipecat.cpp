@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "pipecat/processors/audio/audio_buffer_processor.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/utils.hpp"
 
 using namespace pipecat;
 

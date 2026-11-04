@@ -1,7 +1,7 @@
 #include <boost/test/unit_test.hpp>
 
 #include "pipecat/processors/frameworks/rtvi.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/utils.hpp"
 
 using namespace pipecat;
 namespace json = boost::json;

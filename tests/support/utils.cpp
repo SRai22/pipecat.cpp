@@ -1,5 +1,6 @@
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/utils.hpp"
 
+#include <chrono>
 #include <stdexcept>
 
 #include "pipecat/workers/runner.hpp"
@@ -28,6 +29,15 @@ void assert_frame_types(const std::vector<FramePtr>& frames, const std::vector<F
   }
 }
 
+Awaitable<bool> wait_until(std::function<bool()> until, double timeout_secs) {
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(timeout_secs);
+  while (!until()) {
+    if (std::chrono::steady_clock::now() >= deadline) co_return false;
+    co_await sleep(Seconds(0.005));
+  }
+  co_return true;
+}
+
 Awaitable<RunTestResult> run_test(FrameProcessorPtr processor, RunTestOptions options) {
   auto result = std::make_shared<RunTestResult>();
   auto source = std::make_shared<QueuedFrameProcessor>(result->up, FrameDirection::Upstream, options.ignore_start);
@@ -53,7 +63,8 @@ Awaitable<RunTestResult> run_test(FrameProcessorPtr processor, RunTestOptions op
     co_await wait_for(started->wait(), Seconds(options.start_timeout));
     for (auto& f : options.frames_to_send) {
       if (auto* s = frame_cast<SleepFrame>(f)) {
-        co_await sleep(Seconds(s->sleep));
+        if (s->until) co_await wait_until([&] { return s->until(*result); }, s->sleep);
+        else co_await sleep(Seconds(s->sleep));
       } else {
         co_await worker->queue_frame(f, options.frames_to_send_direction);
       }

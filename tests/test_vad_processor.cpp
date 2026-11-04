@@ -3,7 +3,7 @@
 #include <cstring>
 
 #include "pipecat/processors/audio/vad_processor.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/utils.hpp"
 
 using namespace pipecat;
 

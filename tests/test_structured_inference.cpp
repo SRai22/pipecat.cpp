@@ -8,8 +8,8 @@
 
 #include "pipecat/services/google/llm.hpp"
 #include "pipecat/services/openai/llm.hpp"
-#include "pipecat/tests/mock_http_server.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/mock_http_server.hpp"
+#include "pipecat/testing/utils.hpp"
 #include "pipecat/utils/errors.hpp"
 
 using namespace pipecat;

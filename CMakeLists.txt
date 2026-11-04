@@ -101,6 +101,10 @@ else()
   target_compile_options(pipecat PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 endif()
 
+if(PIPECAT_BUILD_TESTS OR PIPECAT_BUILD_EXAMPLES)
+  add_subdirectory(tests/support)
+endif()
+
 if(PIPECAT_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)

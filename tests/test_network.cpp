@@ -1,6 +1,6 @@
 #include <boost/test/unit_test.hpp>
 
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/utils.hpp"
 #include "pipecat/utils/network.hpp"
 
 using namespace pipecat;

@@ -5,8 +5,8 @@
 #include <vector>
 
 #include "pipecat/services/elevenlabs/tts.hpp"
-#include "pipecat/tests/mock_websocket_server.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/mock_websocket_server.hpp"
+#include "pipecat/testing/utils.hpp"
 
 using namespace pipecat;
 namespace json = boost::json;
@@ -35,11 +35,29 @@ struct Observed {
   RunTestResult result;
 };
 
+MockWebsocketServer* current_server = nullptr;  // the server of the run in progress
+
+/// Wait steps for a run's frames: until the mock has seen `n` connections, or `n` messages containing `text`.
+FramePtr wait_connections(size_t n) {
+  return wait_until_frame([n] { return current_server->connections().size() >= n; });
+}
+
+FramePtr wait_messages(std::string text, size_t n = 1) {
+  return wait_until_frame([text = std::move(text), n] {
+    size_t found = 0;
+    for (auto& c : current_server->connections())
+      for (auto& m : c.messages)
+        if (m.find(text) != std::string::npos) ++found;
+    return found >= n;
+  });
+}
+
 /// Runs `frames` through a TTS service pointed at a mock server.
 Awaitable<Observed> run_against_mock(ElevenLabsTTSOptions options, std::vector<FramePtr> frames,
                                      int audio_out_sample_rate = 24000) {
   auto ex = co_await asio::this_coro::executor;
   MockWebsocketServer server(ex, answer_like_elevenlabs);
+  current_server = &server;
   options.api_key = "secret";
   options.voice_id = options.voice_id.empty() ? "voice1" : options.voice_id;
   options.url = server.url();
@@ -50,10 +68,12 @@ Awaitable<Observed> run_against_mock(ElevenLabsTTSOptions options, std::vector<F
   Observed out;
   out.result = co_await run_test(tts, std::move(run_options));
   out.connections = server.connections();
+  current_server = nullptr;
   co_return out;
 }
 
-FramePtr settle() { return std::make_shared<SleepFrame>(0.3); }
+/// Only for checks that something does NOT happen; wait for expected events with wait_connections/wait_messages.
+FramePtr quiet() { return std::make_shared<SleepFrame>(0.3); }
 FramePtr speak(const std::string& text) { return std::make_shared<TTSSpeakFrame>(text); }
 
 json::object parse_message(const std::string& text) { return json::parse(text).as_object(); }
@@ -92,7 +112,7 @@ BOOST_AUTO_TEST_CASE(output_formats_and_language_support) {
 }
 
 BOOST_AUTO_TEST_CASE(connects_at_start_by_default_with_the_documented_url_and_key) {
-  auto seen = observe({}, {settle()});
+  auto seen = observe({}, {wait_connections(1)});
   BOOST_REQUIRE_EQUAL(seen.connections.size(), 1u);
   auto& c = seen.connections[0];
   BOOST_TEST(c.target ==
@@ -103,11 +123,11 @@ BOOST_AUTO_TEST_CASE(connects_at_start_by_default_with_the_documented_url_and_ke
 BOOST_AUTO_TEST_CASE(a_service_that_connects_lazily_opens_nothing_until_it_has_text) {
   ElevenLabsTTSOptions lazy;
   lazy.connect_on_start = false;
-  auto idle = observe(lazy, {settle()});
+  auto idle = observe(lazy, {quiet()});
   BOOST_TEST(idle.connections.empty());
   BOOST_TEST(error_count(idle.result.up) == 0u);
 
-  auto used = observe(lazy, {speak("Hello there."), settle()});
+  auto used = observe(lazy, {speak("Hello there."), wait_messages("Hello there")});
   BOOST_REQUIRE_EQUAL(used.connections.size(), 1u);
   BOOST_TEST(find_message(used.connections[0], "text") < used.connections[0].messages.size());
 }
@@ -115,14 +135,14 @@ BOOST_AUTO_TEST_CASE(a_service_that_connects_lazily_opens_nothing_until_it_has_t
 BOOST_AUTO_TEST_CASE(language_is_sent_only_to_models_that_take_one) {
   ElevenLabsTTSOptions flash;
   flash.language = "es";
-  auto with_language = observe(flash, {settle()});
+  auto with_language = observe(flash, {wait_connections(1)});
   BOOST_REQUIRE_EQUAL(with_language.connections.size(), 1u);
   BOOST_TEST(with_language.connections[0].target.find("&language_code=es") != std::string::npos);
 
   ElevenLabsTTSOptions multilingual;
   multilingual.model = "eleven_multilingual_v2";
   multilingual.language = "es";
-  auto without = observe(multilingual, {settle()});
+  auto without = observe(multilingual, {wait_connections(1)});
   BOOST_REQUIRE_EQUAL(without.connections.size(), 1u);
   BOOST_TEST(without.connections[0].target.find("language_code") == std::string::npos);
 }
@@ -132,7 +152,7 @@ BOOST_AUTO_TEST_CASE(optional_url_parameters_are_sent_when_set) {
   options.apply_text_normalization = "off";
   options.enable_logging = false;
   options.enable_ssml_parsing = true;
-  auto seen = observe(options, {settle()});
+  auto seen = observe(options, {wait_connections(1)});
   BOOST_REQUIRE_EQUAL(seen.connections.size(), 1u);
   auto& target = seen.connections[0].target;
   BOOST_TEST(target.find("&apply_text_normalization=off") != std::string::npos);
@@ -141,11 +161,11 @@ BOOST_AUTO_TEST_CASE(optional_url_parameters_are_sent_when_set) {
 }
 
 BOOST_AUTO_TEST_CASE(the_output_format_follows_the_pipeline_sample_rate_and_an_unsupported_rate_fails_at_start) {
-  auto cd = observe({}, {settle()}, 44100);
+  auto cd = observe({}, {wait_connections(1)}, 44100);
   BOOST_REQUIRE_EQUAL(cd.connections.size(), 1u);
   BOOST_TEST(cd.connections[0].target.find("output_format=pcm_44100") != std::string::npos);
 
-  auto odd = observe({}, {settle()}, 12345);
+  auto odd = observe({}, {quiet()}, 12345);
   BOOST_TEST(odd.connections.empty());
   BOOST_TEST(error_count(odd.result.up) >= 1u);
 }
@@ -153,7 +173,7 @@ BOOST_AUTO_TEST_CASE(the_output_format_follows_the_pipeline_sample_rate_and_an_u
 BOOST_AUTO_TEST_CASE(the_first_message_of_a_context_carries_the_voice_settings) {
   ElevenLabsTTSOptions options;
   options.voice_settings = json::object{{"stability", 0.4}, {"speed", 1.1}, {"use_speaker_boost", true}};
-  auto seen = observe(options, {speak("Hello there."), settle()});
+  auto seen = observe(options, {speak("Hello there."), wait_messages("voice_settings")});
   BOOST_REQUIRE_EQUAL(seen.connections.size(), 1u);
   auto& c = seen.connections[0];
   auto init = find_message(c, "voice_settings");
@@ -171,13 +191,12 @@ BOOST_AUTO_TEST_CASE(a_voice_setting_change_closes_the_open_context_and_reopens_
   std::vector<FramePtr> frames;
   frames.push_back(std::make_shared<LLMFullResponseStartFrame>());
   frames.push_back(std::make_shared<LLMTextFrame>("Hello there. "));
-  frames.push_back(settle());
+  frames.push_back(wait_messages("voice_settings"));
   frames.push_back(std::make_shared<TTSUpdateSettingsFrame>(json::object{{"stability", 0.9}}));
-  frames.push_back(settle());
+  frames.push_back(wait_messages("close_context"));
   frames.push_back(std::make_shared<LLMTextFrame>("More text. "));
-  frames.push_back(settle());
+  frames.push_back(wait_messages("More text"));
   frames.push_back(std::make_shared<LLMFullResponseEndFrame>());
-  frames.push_back(settle());
   auto seen = observe(options, frames);
 
   BOOST_REQUIRE_EQUAL(seen.connections.size(), 1u);  // no reconnect
@@ -202,13 +221,12 @@ BOOST_AUTO_TEST_CASE(a_stale_final_does_not_end_the_context_reopened_after_a_voi
   std::vector<FramePtr> frames;
   frames.push_back(std::make_shared<LLMFullResponseStartFrame>());
   frames.push_back(std::make_shared<LLMTextFrame>("Hello there. "));
-  frames.push_back(settle());
-  // No settle between the update and the next text: the old context's isFinal is still on its way.
+  frames.push_back(wait_messages("Hello there"));
+  // No wait between the update and the next text: the old context's isFinal is still on its way.
   frames.push_back(std::make_shared<TTSUpdateSettingsFrame>(json::object{{"stability", 0.9}}));
   frames.push_back(std::make_shared<LLMTextFrame>("More text. "));
-  frames.push_back(settle());
+  frames.push_back(wait_messages("More text"));
   frames.push_back(std::make_shared<LLMFullResponseEndFrame>());
-  frames.push_back(settle());
   auto seen = observe({}, frames);
   size_t audio = 0;
   for (auto& f : seen.result.down)
@@ -221,9 +239,9 @@ BOOST_AUTO_TEST_CASE(a_language_change_reconnects_a_connected_service_with_the_n
   ElevenLabsTTSOptions options;
   options.language = "es";
   std::vector<FramePtr> frames;
-  frames.push_back(settle());
+  frames.push_back(wait_connections(1));
   frames.push_back(std::make_shared<TTSUpdateSettingsFrame>(json::object{{"language", "fr"}}));
-  frames.push_back(settle());
+  frames.push_back(wait_connections(2));
   auto seen = observe(options, frames);
   BOOST_REQUIRE_EQUAL(seen.connections.size(), 2u);
   BOOST_TEST(seen.connections[0].target.find("&language_code=es") != std::string::npos);
@@ -233,27 +251,27 @@ BOOST_AUTO_TEST_CASE(a_language_change_reconnects_a_connected_service_with_the_n
 
 BOOST_AUTO_TEST_CASE(a_text_normalization_change_reconnects_and_a_null_over_nothing_does_not) {
   std::vector<FramePtr> frames;
-  frames.push_back(settle());
+  frames.push_back(wait_connections(1));
   frames.push_back(std::make_shared<TTSUpdateSettingsFrame>(json::object{{"apply_text_normalization", "on"}}));
-  frames.push_back(settle());
+  frames.push_back(wait_connections(2));
   auto seen = observe({}, frames);
   BOOST_REQUIRE_EQUAL(seen.connections.size(), 2u);
   BOOST_TEST(seen.connections[0].target.find("apply_text_normalization") == std::string::npos);
   BOOST_TEST(seen.connections[1].target.find("&apply_text_normalization=on") != std::string::npos);
 
   std::vector<FramePtr> nulls;
-  nulls.push_back(settle());
+  nulls.push_back(wait_connections(1));
   nulls.push_back(std::make_shared<TTSUpdateSettingsFrame>(json::object{{"language", nullptr}}));
-  nulls.push_back(settle());
+  nulls.push_back(quiet());
   auto unchanged = observe({}, nulls);
   BOOST_TEST(unchanged.connections.size() == 1u);
 }
 
 BOOST_AUTO_TEST_CASE(a_url_setting_change_reconnects_a_connected_service) {
   std::vector<FramePtr> frames;
-  frames.push_back(settle());
+  frames.push_back(wait_connections(1));
   frames.push_back(std::make_shared<TTSUpdateSettingsFrame>(json::object{{"voice", "voice2"}}));
-  frames.push_back(settle());
+  frames.push_back(wait_connections(2));
   auto seen = observe({}, frames);
   BOOST_REQUIRE_EQUAL(seen.connections.size(), 2u);
   BOOST_TEST(seen.connections[0].target.find("/voice1/") != std::string::npos);
@@ -268,10 +286,10 @@ BOOST_AUTO_TEST_CASE(a_url_setting_change_does_not_connect_a_lazy_service_but_is
   auto frames = [](bool with_speech) {
     std::vector<FramePtr> out;
     out.push_back(std::make_shared<TTSUpdateSettingsFrame>(json::object{{"voice", "voice2"}, {"language", "fr"}}));
-    out.push_back(settle());
+    out.push_back(quiet());
     if (with_speech) {
       out.push_back(speak("Bonjour."));
-      out.push_back(settle());
+      out.push_back(wait_connections(1));
     }
     return out;
   };

@@ -19,4 +19,4 @@ jobs:
       - name: Build
         run: cmake --build build
       - name: Test
-        run: ./build/tests/pipecat_tests
+        run: ctest --test-dir build --output-on-failure

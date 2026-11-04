@@ -13,8 +13,8 @@
 #include "pipecat/processors/audio/vad_processor.hpp"
 #include "pipecat/processors/frameworks/rtvi.hpp"
 #include "pipecat/services/segmented_stt_service.hpp"
-#include "pipecat/tests/loopback_transport.hpp"
-#include "pipecat/tests/utils.hpp"
+#include "pipecat/testing/loopback_transport.hpp"
+#include "pipecat/testing/utils.hpp"
 #include "pipecat/workers/runner.hpp"
 
 using namespace pipecat;
@@ -120,10 +120,26 @@ Awaitable<std::shared_ptr<Session>> run_session(Script script) {
 
 std::shared_ptr<Session> run(Script script) { return run_sync(run_session(std::move(script))); }
 
+/// How many bytes of the probe's constant-3000 audio the client has been played.
+size_t voiced_bytes(const LoopbackTransport& transport) {
+  size_t voiced = 0;
+  for (auto& chunk : transport.played_audio()) {
+    for (size_t i = 0; i + 1 < chunk.size(); i += 2) {
+      int16_t sample;
+      std::memcpy(&sample, chunk.data() + i, 2);
+      if (sample == 3000) voiced += 2;
+    }
+  }
+  return voiced;
+}
+
 Awaitable<void> speak_then_pause(Session& s) {
   for (int i = 0; i < 10; ++i) co_await s.transport->send_audio(pcm(12000, 512));
   for (int i = 0; i < 10; ++i) co_await s.transport->send_audio(pcm(0, 512));
-  co_await sleep(Seconds(1.0));
+  co_await wait_until([&] {
+    return s.probe->turns >= 1 && voiced_bytes(*s.transport) >= 4800u &&
+           !s.transport->client_messages_of_type("server-message").empty();
+  });
 }
 
 }  // namespace
@@ -136,15 +152,7 @@ BOOST_AUTO_TEST_CASE(client_audio_runs_the_pipeline_and_the_reply_reaches_the_cl
   BOOST_TEST(s->probe->turns == 1);  // VAD -> segmented STT -> aggregator found one finished turn
   // The probe's audio (100 ms at 24 kHz is 4800 bytes of a constant 3000) was played; the transport
   // may add silence around it.
-  size_t voiced = 0;
-  for (auto& chunk : s->transport->played_audio()) {
-    for (size_t i = 0; i + 1 < chunk.size(); i += 2) {
-      int16_t sample;
-      std::memcpy(&sample, chunk.data() + i, 2);
-      if (sample == 3000) voiced += 2;
-    }
-  }
-  BOOST_TEST(voiced == 4800u);
+  BOOST_TEST(voiced_bytes(*s->transport) == 4800u);
 }
 
 BOOST_AUTO_TEST_CASE(a_server_message_pushed_by_a_processor_reaches_the_client) {
@@ -161,7 +169,7 @@ BOOST_AUTO_TEST_CASE(a_client_message_reaches_a_downstream_processor_as_an_rtvi_
   auto s = run([](Session& session) -> Awaitable<void> {
     co_await session.transport->send_client_message(rtvi::message(
         "client-message", json::object{{"t", "skip-wake"}, {"d", json::object{{"x", 1}}}}, "m1"));
-    co_await sleep(Seconds(0.3));
+    co_await wait_until([&] { return !session.probe->client_messages.empty(); });
   });
   BOOST_REQUIRE_EQUAL(s->probe->client_messages.size(), 1u);
   BOOST_TEST(s->probe->client_messages[0].first == "skip-wake");
@@ -172,7 +180,8 @@ BOOST_AUTO_TEST_CASE(a_server_message_pushed_upstream_is_sent_to_the_client_once
   auto s = run([](Session& session) -> Awaitable<void> {
     co_await session.transport->send_client_message(
         rtvi::message("client-message", json::object{{"t", "echo"}, {"d", json::object{{"x", 7}}}}, "m2"));
-    co_await sleep(Seconds(0.3));
+    co_await wait_until([&] { return !session.transport->client_messages_of_type("server-message").empty(); });
+    co_await sleep(Seconds(0.1));  // a duplicate, if there were one, would follow at once
   });
   BOOST_TEST(s->transport->client_messages_of_type("server-message").size() == 1u);
 }
@@ -181,7 +190,7 @@ BOOST_AUTO_TEST_CASE(client_ready_is_answered_with_bot_ready_through_the_transpo
   auto s = run([](Session& session) -> Awaitable<void> {
     co_await session.transport->send_client_message(
         rtvi::message("client-ready", json::object{{"version", "2.0.0"}}, "abc"));
-    co_await sleep(Seconds(0.3));
+    co_await wait_until([&] { return !session.transport->client_messages_of_type("bot-ready").empty(); });
   });
   auto ready = s->transport->client_messages_of_type("bot-ready");
   BOOST_REQUIRE_EQUAL(ready.size(), 1u);
@@ -191,7 +200,7 @@ BOOST_AUTO_TEST_CASE(client_ready_is_answered_with_bot_ready_through_the_transpo
 BOOST_AUTO_TEST_CASE(the_disconnect_event_fires_when_the_client_goes) {
   auto s = run([](Session& session) -> Awaitable<void> {
     co_await session.transport->disconnect_client();
-    co_await sleep(Seconds(0.1));
+    co_await wait_until([&] { return session.disconnects == 1; });
   });
   BOOST_TEST(s->connects == 1);
   BOOST_TEST(s->disconnects == 1);
