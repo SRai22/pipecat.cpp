@@ -84,9 +84,9 @@ BOOST_AUTO_TEST_SUITE(behavior_checks)
 BOOST_AUTO_TEST_CASE(an_interruption_cancels_an_in_flight_process_frame_and_later_frames_get_through) {
   auto slow = std::make_shared<SlowProcessor>();
   auto result = run_sync(run_test(
-      slow, {.frames_to_send = {std::make_shared<TextFrame>("slow"), std::make_shared<SleepFrame>(0.2),
+      slow, {.frames_to_send = {std::make_shared<TextFrame>("slow"), std::make_shared<SleepFrame>(0.5),
                                 std::make_shared<InterruptionFrame>(), std::make_shared<TextFrame>("after"),
-                                std::make_shared<SleepFrame>(0.2)}}));
+                                std::make_shared<SleepFrame>(0.5)}}));
   BOOST_TEST(slow->started);
   BOOST_TEST(!slow->finished);
   std::vector<std::string> texts;
@@ -100,20 +100,20 @@ BOOST_AUTO_TEST_CASE(a_custom_control_frame_pushed_upstream_reaches_the_processo
   std::vector<FrameProcessorPtr> processors{consumer, std::make_shared<UpstreamPusher>()};
   auto pipeline = std::make_shared<Pipeline>(processors);
   auto result = run_sync(run_test(
-      pipeline, {.frames_to_send = {std::make_shared<TextFrame>("hi"), std::make_shared<SleepFrame>(0.2)}}));
+      pipeline, {.frames_to_send = {std::make_shared<TextFrame>("hi"), std::make_shared<SleepFrame>(0.5)}}));
   BOOST_TEST(consumer->consumed == 1);
   BOOST_TEST(count_in<PairUpdatedFrame>(result.up) == 0u);  // consumed, not passed on to the pipeline's source
   BOOST_TEST(count_in<TextFrame>(result.down) == 1u);
 }
 
-BOOST_AUTO_TEST_CASE(a_tts_turn_with_text_but_no_audio_ends_and_lets_the_response_end_through) {
+BOOST_AUTO_TEST_CASE(a_tts_turn_with_text_but_no_audio_does_not_hold_up_the_response_end_and_raises_no_error) {
   auto tts = std::make_shared<SilentTTSService>();
   auto result = run_sync(run_test(
       tts, {.frames_to_send = {std::make_shared<LLMFullResponseStartFrame>(), std::make_shared<LLMTextFrame>("Hello there."),
-                               std::make_shared<LLMFullResponseEndFrame>(), std::make_shared<SleepFrame>(0.8)}}));
+                               std::make_shared<LLMFullResponseEndFrame>(), std::make_shared<SleepFrame>(1.0)}}));
   BOOST_TEST(count_in<LLMFullResponseEndFrame>(result.down) == 1u);
   BOOST_TEST(count_in<TTSAudioRawFrame>(result.down) == 0u);
-  BOOST_TEST_MESSAGE("ErrorFrames upstream: " << count_in<ErrorFrame>(result.up));
+  BOOST_TEST(count_in<ErrorFrame>(result.up) == 0u);  // as Python 1.7.0 without pause_frame_processing
 }
 
 BOOST_AUTO_TEST_SUITE_END()
