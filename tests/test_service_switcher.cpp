@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "pipecat/pipeline/service_switcher.hpp"
+#include "pipecat/processors/frameworks/rtvi.hpp"
 #include "pipecat/services/ai_service.hpp"
 #include "pipecat/tests/utils.hpp"
 
@@ -188,6 +189,18 @@ BOOST_AUTO_TEST_CASE(frames_arrive_in_the_order_they_were_sent_across_a_switch) 
   std::vector<std::string> expected{"ServiceSwitcherRequestMetadataFrame", "TTSUpdateSettingsFrame", "TTSSpeakFrame"};
   BOOST_TEST(types == expected, boost::test_tools::per_element());
   BOOST_TEST(s.lanes[0]->count<TTSSpeakFrame>() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(a_server_message_between_queued_frames_jumps_the_queue_and_reaches_one_service_once) {
+  // RTVIServerMessageFrame is a system frame: it is handled ahead of the switch, settings update and
+  // speech queued before it, so it goes to the service active when it arrives (lane0), not the new one.
+  auto s = make_setup();
+  run(s, {switch_to(s.lanes[1].get()), update_for(s.lanes[1].get()), std::make_shared<RTVIServerMessageFrame>(), speak("a"),
+          settle()});
+  std::vector<std::string> expected{"ServiceSwitcherRequestMetadataFrame", "TTSUpdateSettingsFrame", "TTSSpeakFrame"};
+  BOOST_TEST(s.lanes[1]->received_types() == expected, boost::test_tools::per_element());
+  BOOST_TEST(s.lanes[0]->count<RTVIServerMessageFrame>() == 1u);
+  BOOST_TEST(s.lanes[2]->count<RTVIServerMessageFrame>() == 0u);
 }
 
 BOOST_AUTO_TEST_CASE(only_the_active_services_metadata_gets_out_and_a_switch_republishes_it) {
