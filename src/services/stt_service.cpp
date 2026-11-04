@@ -95,6 +95,16 @@ Awaitable<void> STTService::cancel_eager_end_of_turn() {
   co_await push_frame(std::make_shared<UserTurnResponseCancelFrame>());
 }
 
+Awaitable<void> STTService::cancel_ttfb_timeout() {
+  if (ttfb_timeout_task_) co_await cancel_task(std::exchange(ttfb_timeout_task_, nullptr));
+  co_await cancel_ttfb_metrics();
+}
+
+Awaitable<void> STTService::cleanup() {
+  if (ttfb_timeout_task_) co_await cancel_task(std::exchange(ttfb_timeout_task_, nullptr));
+  co_await AIService::cleanup();
+}
+
 Awaitable<void> STTService::ttfb_timeout_handler() {
   // Without a confirmed finalization, the last transcript within the p99
   // window is taken as the final one.

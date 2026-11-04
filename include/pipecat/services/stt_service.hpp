@@ -54,6 +54,7 @@ class STTService : public AIService {
   Awaitable<void> start(std::shared_ptr<StartFrame> frame) override;
   Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override;
   Awaitable<void> push_frame(FramePtr frame, FrameDirection direction = FrameDirection::Downstream) override;
+  Awaitable<void> cleanup() override;
 
   /// Sends audio to the provider.
   virtual Awaitable<void> run_stt(const std::string& audio) = 0;
@@ -77,6 +78,11 @@ class STTService : public AIService {
   /// Resolves the prediction without withdrawing it: the committed transcript settles
   /// whatever was generated from it.
   void clear_eager_end_of_turn() { eager_end_of_turn_pending_ = false; }
+
+  /// Stops waiting for a transcript after a speech stop (the p99 timer started when VAD reported
+  /// the stop). A service that decides no transcript will follow calls this; otherwise the timer
+  /// runs until the next transcript or until cleanup.
+  Awaitable<void> cancel_ttfb_timeout();
 
   void request_finalize() { finalize_requested_ = true; }
   void confirm_finalize();
