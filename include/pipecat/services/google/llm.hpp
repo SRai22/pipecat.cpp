@@ -34,14 +34,18 @@ struct GeminiLLMOptions {
   std::string api_key;
   std::string base_url = "https://generativelanguage.googleapis.com/v1beta";
   std::string model = "gemini-3.8-flash";
+  /// Thinking tokens, sent as `thinkingConfig.thinkingBudget` (0 asks for no thinking, which is the
+  /// fastest for voice). Ignored when `thinking_level` is set; unset sends no budget.
   std::optional<int> thinking_budget = 0;
-  /// Gemini 3 thinking level ("minimal", "low", ...). Used instead of the budget when set.
+  /// Thinking level ("minimal", "low", ...), sent as `thinkingConfig.thinkingLevel`. Takes the place of
+  /// `thinking_budget` when set.
   std::optional<std::string> thinking_level;
-  /// Ask for thought summaries and push them as LLMThought frames.
+  /// Ask for thought summaries (`thinkingConfig.includeThoughts`) and push them as LLMThought frames.
   bool include_thoughts = false;
   std::optional<int> max_output_tokens;
   std::optional<double> temperature;
-  /// Extra top-level request fields (sent as-is).
+  /// Extra top-level request fields (sent as-is). The thinking options above replace a
+  /// `generationConfig.thinkingConfig` given here.
   boost::json::object settings;
   LLMServiceOptions llm;
 };
