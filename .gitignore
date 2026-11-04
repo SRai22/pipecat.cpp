@@ -2,3 +2,5 @@ build/
 out/
 .vs/
 build_config.log
+
+.env

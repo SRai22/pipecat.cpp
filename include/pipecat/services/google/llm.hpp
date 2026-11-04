@@ -33,7 +33,7 @@ class GeminiLLMAdapter : public BaseLLMAdapter {
 struct GeminiLLMOptions {
   std::string api_key;
   std::string base_url = "https://generativelanguage.googleapis.com/v1beta";
-  std::string model = "gemini-2.5-flash";
+  std::string model = "gemini-3.8-flash";
   /// Gemini 2.5 thinking tokens; 0 turns thinking off (fastest for voice).
   std::optional<int> thinking_budget = 0;
   /// Gemini 3 thinking level ("minimal", "low", ...). Used instead of the budget when set.
