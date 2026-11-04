@@ -340,6 +340,13 @@ void RTVIObserver::messages_for(const FramePushed& data, std::vector<json::objec
     return;
   }
 
+  // A server message pushed anywhere in the pipeline goes to the client, like Python's RTVIObserver.
+  // One that reaches the RTVIProcessor itself is sent by the processor, so it is skipped here.
+  if (auto* sm = frame_cast<RTVIServerMessageFrame>(frame); sm && data.first_push) {
+    if (data.destination != static_cast<FrameProcessor*>(&rtvi_)) out.push_back(rtvi::message("server-message", sm->data));
+    return;
+  }
+
   // Aggregated text is reported as it leaves the output transport (timed
   // with the audio); everything else on its first push.
   if (auto agg = frame_ptr_cast<AggregatedTextFrame>(frame)) {

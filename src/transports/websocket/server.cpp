@@ -117,6 +117,9 @@ class WebsocketServerSession {
       if (!frame) continue;
       if (auto audio = frame_ptr_cast<InputAudioRawFrame>(frame)) {
         co_await input->push_audio_frame(audio);
+      } else if (is<InputTransportMessageFrame>(frame)) {
+        // Both ways, so an RTVIProcessor ahead of the transport receives client messages too.
+        co_await input->broadcast_frame_instance(frame);
       } else {
         co_await input->push_frame(frame);
       }

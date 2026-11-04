@@ -51,6 +51,33 @@ class BaseOutputTransport;
 
 /// A transport has an input processor (first in the pipeline) and an output
 /// processor (last before the assistant aggregator).
+///
+/// Writing a transport (to bring your own audio or WebRTC stack): derive an input from
+/// `BaseInputTransport` and an output from `BaseOutputTransport`, and put `input()` first and
+/// `output()` after the processors that produce audio. The pipeline needs these from them.
+///
+/// Input:
+/// - Audio: `push_audio_frame()` with 16-bit mono PCM `InputAudioRawFrame`s, at the pipeline's
+///   `audio_in_sample_rate` (16 kHz unless `PipelineParams` says otherwise). Set
+///   `TransportParams::audio_in_enabled`. `audio_in_filter` is applied to each chunk.
+/// - Client messages (RTVI and your own): `broadcast_frame_instance()` an `InputTransportMessageFrame`
+///   carrying the JSON. It goes both ways on purpose: a worker's `enable_rtvi` puts the `RTVIProcessor`
+///   ahead of the transport, so only the upstream copy reaches it, and it turns RTVI messages into
+///   `RTVIClientMessageFrame`s (and answers `client-ready` with `bot-ready`).
+/// - Call `set_transport_ready()` from `start()` once the transport can receive.
+///
+/// Output:
+/// - Audio: `write_audio_frame()` gets `OutputAudioRawFrame`s resampled to the transport's rate (24 kHz
+///   unless `PipelineParams` says otherwise), in chunks of `audio_out_10ms_chunks` x 10 ms. It should
+///   take about as long as the audio lasts, since that paces playback. Set
+///   `TransportParams::audio_out_enabled`; `audio_out_end_silence_secs` (default 2) writes silence at
+///   the end of a session. `BaseOutputTransport` reports `BotStartedSpeakingFrame` /
+///   `BotStoppedSpeakingFrame` from the audio it plays and drops queued audio on an interruption.
+/// - Messages to the client: `send_message()` gets `OutputTransportMessageFrame`s (in order with the
+///   audio) and `OutputTransportMessageUrgentFrame`s (at once). RTVI messages arrive as the latter.
+///
+/// Connection events (by convention, as `WebsocketServerTransport` does): `on_client_connected` and
+/// `on_client_disconnected`, so a bot can end its session when the client goes.
 class BaseTransport : public BaseObject {
  public:
   explicit BaseTransport(std::string name) : BaseObject(std::move(name)) {}

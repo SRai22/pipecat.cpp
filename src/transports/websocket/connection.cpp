@@ -93,7 +93,13 @@ Awaitable<void> WebsocketConnectionInput::receive_loop() {
     if (auto audio = frame_ptr_cast<InputAudioRawFrame>(frame)) {
       co_await push_audio_frame(audio);
     } else {
-      co_await push_frame(frame);
+      // Client messages go both ways, so an RTVIProcessor ahead of the transport (the worker's
+      // enable_rtvi puts it first) receives them too.
+      if (is<InputTransportMessageFrame>(frame)) {
+        co_await broadcast_frame_instance(frame);
+      } else {
+        co_await push_frame(frame);
+      }
     }
   }
   co_await transport_.fire(transport_.disconnected_event());
