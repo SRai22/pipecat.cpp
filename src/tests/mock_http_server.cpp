@@ -97,6 +97,7 @@ Awaitable<void> serve_connection(std::shared_ptr<MockHttpServer::State> state, t
     answer.body = std::string("mock handler threw: ") + e.what();
     answer.content_type = "text/plain";
   }
+  if (answer.delay_secs > 0) co_await sleep(Seconds(answer.delay_secs));
   http::response<http::string_body> res{static_cast<http::status>(answer.status), req.version()};
   res.set(http::field::content_type, answer.content_type);
   for (auto& [k, v] : answer.headers) res.set(k, v);

@@ -159,4 +159,84 @@ Awaitable<void> ElevenLabsRealtimeSTTService::on_message(WebsocketMessage m) {
   }
 }
 
+//
+// ElevenLabsSTTService (HTTP, one upload per speech segment)
+//
+
+namespace {
+
+json::object initial_http_settings(const ElevenLabsSTTOptions& o) {
+  json::object s{{"model", o.model}};
+  if (!o.language.empty()) s["language"] = o.language;
+  if (o.tag_audio_events) s["tag_audio_events"] = *o.tag_audio_events;
+  if (!o.keyterms.empty()) {
+    json::array terms;
+    for (auto& t : o.keyterms) terms.push_back(json::value(t));
+    s["keyterms"] = std::move(terms);
+  }
+  return s;
+}
+
+}  // namespace
+
+ElevenLabsSTTService::ElevenLabsSTTService(ElevenLabsSTTOptions options)
+    : SegmentedSTTService(initial_http_settings(options), options.stt, "ElevenLabsSTTService"),
+      eleven_(std::move(options)) {}
+
+std::string ElevenLabsSTTService::build_url() const {
+  std::string url = eleven_.base_url + "/v1/speech-to-text";
+  char sep = '?';
+  for (auto& [k, v] : eleven_.extra_query_params) {
+    url += sep;
+    url += url_encode(k) + "=" + url_encode(v);
+    sep = '&';
+  }
+  return url;
+}
+
+MultipartForm ElevenLabsSTTService::build_form(const std::string& wav) const {
+  MultipartForm form;
+  form.add_file("file", "audio.wav", "audio/x-wav", wav);
+  form.add_field("model_id", setting_string("model", eleven_.model));
+  if (auto language = setting_string("language"); !language.empty()) form.add_field("language_code", language);
+  if (auto* tag = settings().if_contains("tag_audio_events"); tag && tag->is_bool())
+    form.add_field("tag_audio_events", tag->as_bool() ? "true" : "false");
+  if (auto* terms = settings().if_contains("keyterms"); terms && terms->is_array())
+    for (auto& t : terms->as_array())
+      if (t.is_string()) form.add_field("keyterms", std::string(t.as_string()));
+  for (auto& [k, v] : eleven_.extra_form_fields) form.add_field(k, v);
+  return form;
+}
+
+Awaitable<json::object> ElevenLabsSTTService::transcribe(std::string wav) {
+  auto form = build_form(wav);
+  Headers headers;
+  headers.emplace_back("xi-api-key", eleven_.api_key);
+  HttpResponse response;
+  std::exception_ptr timed_out;
+  try {
+    response = co_await wait_for(HttpClient::post_multipart(build_url(), std::move(headers), std::move(form)),
+                                 Seconds(eleven_.request_timeout_secs));
+  } catch (const TimeoutError&) {
+    timed_out = std::current_exception();
+  }
+  if (timed_out)
+    throw std::runtime_error(std::format("ElevenLabs request timed out after {} s", eleven_.request_timeout_secs));
+  boost::system::error_code ec;
+  auto parsed = json::parse(response.body, ec);
+  if (ec || !parsed.is_object()) throw std::runtime_error("ElevenLabs returned a response that is not a JSON object");
+  co_return parsed.as_object();
+}
+
+Awaitable<void> ElevenLabsSTTService::run_segment(std::string audio) {
+  co_await start_processing_metrics();
+  auto result = co_await transcribe(std::move(audio));
+  auto text = text_of(result);
+  if (text.empty()) co_return;
+  auto language = language_of(result).value_or("eng");
+  co_await stop_processing_metrics();
+  logger::debug("{}: transcription [{}]", name(), text);
+  co_await push_transcription(text, language, json::value(result));
+}
+
 }  // namespace pipecat

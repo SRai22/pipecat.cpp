@@ -26,6 +26,8 @@ struct MockHttpResponse {
   std::string body;
   std::string content_type = "application/json";
   Headers headers;
+  /// Seconds to wait before answering (to test client timeouts).
+  double delay_secs = 0;
 };
 
 /// Listens on 127.0.0.1 on a free port and serves each connection one request at a time, then

@@ -5,12 +5,69 @@
 #include <string>
 #include <vector>
 
+#include "pipecat/services/segmented_stt_service.hpp"
 #include "pipecat/services/stt_service.hpp"
 #include "pipecat/services/websocket_service.hpp"
+#include "pipecat/utils/network.hpp"
 
 namespace pipecat {
 
 inline constexpr double ELEVENLABS_REALTIME_TTFS_P99 = 0.3;
+/// Seconds from the end of speech to the final transcript, 99th percentile, for the HTTP service.
+inline constexpr double ELEVENLABS_TTFS_P99 = 2.01;
+
+struct ElevenLabsSTTOptions {
+  std::string api_key;
+  std::string base_url = "https://api.elevenlabs.io";
+  std::string model = "scribe_v2";
+  /// ISO code sent as `language_code`; empty (the default) sends none and lets ElevenLabs detect the
+  /// language. Python's service defaults to English instead.
+  std::string language;
+  /// Sent as `tag_audio_events` when set.
+  std::optional<bool> tag_audio_events;
+  /// Sent as repeated `keyterms` fields.
+  std::vector<std::string> keyterms;
+  /// Extra form fields and query parameters of `POST /v1/speech-to-text` (for example
+  /// `enable_logging=true` as a query parameter, `diarize=false` as a form field).
+  std::vector<std::pair<std::string, std::string>> extra_form_fields;
+  std::vector<std::pair<std::string, std::string>> extra_query_params;
+  /// Total time allowed for one upload and its response.
+  double request_timeout_secs = 10.0;
+  STTServiceOptions stt{.ttfs_p99_latency = ELEVENLABS_TTFS_P99};
+};
+
+/// ElevenLabs file-based speech to text: each VAD-delimited segment is uploaded as a WAV to
+/// `POST {base_url}/v1/speech-to-text` (multipart form) and the response becomes one
+/// `TranscriptionFrame`, whose `language` is the response's `language_code` ("eng" when missing)
+/// and whose `result` is the whole response body. Empty text pushes nothing.
+///
+/// Needs a `VADProcessor` ahead of it. The request is awaited inside the service's input task, so
+/// `request_timeout_secs` bounds how long interruptions wait behind it.
+///
+/// Settings (JSON, changeable at runtime with `STTUpdateSettingsFrame`, read for every request):
+/// `model`, `language`, `tag_audio_events`, `keyterms` (array of strings). Values of the wrong type
+/// are ignored rather than rejected: a `language` that is not a non-empty string sends no
+/// `language_code`, a `tag_audio_events` that is not a bool is not sent, non-string `keyterms` are
+/// skipped, and a non-string `model` falls back to the constructor's model.
+class ElevenLabsSTTService : public SegmentedSTTService {
+ public:
+  explicit ElevenLabsSTTService(ElevenLabsSTTOptions options);
+
+  /// `{base_url}/v1/speech-to-text` plus the extra query parameters.
+  std::string build_url() const;
+  /// The form for one upload of `wav`, from the current settings.
+  MultipartForm build_form(const std::string& wav) const;
+
+  Awaitable<void> run_segment(std::string audio) override;
+
+ protected:
+  /// Uploads the WAV and returns the response body. Throws on a non-2xx response or a timeout.
+  /// Override to wrap the exchange (record the audio, attach data to the response).
+  virtual Awaitable<boost::json::object> transcribe(std::string wav);
+
+ private:
+  ElevenLabsSTTOptions eleven_;
+};
 
 struct ElevenLabsRealtimeSTTOptions {
   std::string api_key;
