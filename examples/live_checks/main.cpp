@@ -105,7 +105,7 @@ bool matches_schema(const json::value& v) {
   return o.contains("city") && o.at("city").is_string() && o.contains("temperature_c") && o.at("temperature_c").is_int64();
 }
 
-Awaitable<void> check_structured(const std::string& label, LLMService& service, bool tier_probe) {
+Awaitable<void> check_structured(const std::string& label, LLMService& service) {
   auto context = weather_context();
   try {
     InferenceOptions options;
@@ -118,7 +118,6 @@ Awaitable<void> check_structured(const std::string& label, LLMService& service, 
   } catch (const std::exception& e) {
     report(label + " structured inference", "FAIL", e.what());
   }
-  (void)tier_probe;
 }
 
 std::string synthesized_text = "Hello there, this is a test of the speech pipeline.";
@@ -202,13 +201,13 @@ Awaitable<void> run_checks() {
     options.api_key = gemini;
     options.model = env("GEMINI_MODEL", options.model.c_str());
     GeminiLLMService service(options);
-    co_await check_structured("Gemini " + options.model, service, false);
+    co_await check_structured("Gemini " + options.model, service);
 
-    // Whether the REST API takes a top-level service_tier.
+    // A top-level `service_tier` request field (GEMINI_SERVICE_TIER, default flex, which may not answer in 30 s).
     GeminiLLMOptions tiered = options;
     tiered.settings = json::object{{"service_tier", env("GEMINI_SERVICE_TIER", "flex")}};
     GeminiLLMService tiered_service(tiered);
-    co_await check_structured("Gemini with top-level service_tier", tiered_service, true);
+    co_await check_structured("Gemini with top-level service_tier", tiered_service);
   }
 
   if (openai.empty()) {
@@ -218,7 +217,7 @@ Awaitable<void> run_checks() {
     options.api_key = openai;
     options.model = env("OPENAI_MODEL", options.model.c_str());
     OpenAILLMService service(options);
-    co_await check_structured("OpenAI " + options.model, service, false);
+    co_await check_structured("OpenAI " + options.model, service);
   }
 
   if (elevenlabs.empty()) {

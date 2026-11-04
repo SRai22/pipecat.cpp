@@ -44,7 +44,7 @@ struct GeminiLLMOptions {
   bool include_thoughts = false;
   std::optional<int> max_output_tokens;
   std::optional<double> temperature;
-  /// Extra top-level request fields (sent as-is). The thinking options above replace a
+  /// Extra top-level request fields (sent as-is). Whenever a thinking option above is set, it replaces a
   /// `generationConfig.thinkingConfig` given here.
   boost::json::object settings;
   LLMServiceOptions llm;
