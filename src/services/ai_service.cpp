@@ -61,6 +61,16 @@ Awaitable<void> AIService::process_frame(FramePtr frame, FrameDirection directio
     } else if (is_own_settings_frame(frame)) {
       auto* s = frame_cast<ServiceUpdateSettingsFrame>(frame);
       if (!s->service || s->service == this) co_await update_settings(s->settings);
+    } else if (is<ServiceSwitcherRequestMetadataFrame>(frame)) {
+      // A ServiceSwitcher asks the service it just activated to publish its metadata again, so what
+      // is downstream describes the service now in use.
+      if (auto metadata = service_metadata_frame()) {
+        co_await broadcast_frame([&]() -> FramePtr {
+          auto copy = metadata->clone();
+          copy->renew_identity();
+          return copy;
+        });
+      }
     }
   } catch (...) {
     error = std::current_exception();
