@@ -42,7 +42,7 @@ FramePtr user_audio(int16_t value, int rate = RATE, int samples = FRAME_SAMPLES)
   return std::make_shared<InputAudioRawFrame>(pcm(value, samples), rate, 1);
 }
 FramePtr bot_audio(int16_t value) { return std::make_shared<OutputAudioRawFrame>(pcm(value), RATE, 1); }
-FramePtr pause() { return std::make_shared<SleepFrame>(0.03); }
+FramePtr sleep_frame() { return std::make_shared<SleepFrame>(0.03); }
 
 void add(std::vector<FramePtr>& frames, int count, const std::function<FramePtr()>& make) {
   for (int i = 0; i < count; ++i) frames.push_back(make());
@@ -99,7 +99,7 @@ BOOST_AUTO_TEST_SUITE(audio_buffer)
 BOOST_AUTO_TEST_CASE(stereo_has_the_user_on_the_left_and_the_bot_on_the_right_in_step) {
   std::vector<FramePtr> frames;
   add(frames, 4, [] { return user_audio(1000); });
-  frames.push_back(pause());
+  frames.push_back(sleep_frame());
   add(frames, 4, [] { return bot_audio(2000); });
   Recorded r;
   run(options(2), frames, r);
@@ -123,9 +123,9 @@ BOOST_AUTO_TEST_CASE(mono_mixes_overlapping_speech_by_adding_the_samples) {
   std::vector<FramePtr> frames;
   frames.push_back(std::make_shared<UserStartedSpeakingFrame>());
   frames.push_back(std::make_shared<BotStartedSpeakingFrame>());
-  frames.push_back(pause());
+  frames.push_back(sleep_frame());
   add(frames, 3, [] { return user_audio(1000); });
-  frames.push_back(pause());
+  frames.push_back(sleep_frame());
   add(frames, 3, [] { return bot_audio(2000); });
   Recorded r;
   run(options(1), frames, r);
@@ -140,7 +140,7 @@ BOOST_AUTO_TEST_CASE(mono_mixes_overlapping_speech_by_adding_the_samples) {
 BOOST_AUTO_TEST_CASE(tracks_are_reported_separately_and_equally_long) {
   std::vector<FramePtr> frames;
   add(frames, 3, [] { return user_audio(1000); });
-  frames.push_back(pause());
+  frames.push_back(sleep_frame());
   add(frames, 3, [] { return bot_audio(2000); });
   Recorded r;
   run(options(2), frames, r);
@@ -175,16 +175,16 @@ BOOST_AUTO_TEST_CASE(the_buffer_size_emits_in_chunks_and_the_rest_at_the_end) {
 BOOST_AUTO_TEST_CASE(nothing_before_start_recording_is_kept_and_start_and_stop_are_idempotent) {
   std::vector<FramePtr> frames;
   add(frames, 2, [] { return user_audio(1000); });
-  frames.push_back(pause());
+  frames.push_back(sleep_frame());
   frames.push_back(std::make_shared<AudioBufferStartRecordingFrame>());
-  frames.push_back(pause());
+  frames.push_back(sleep_frame());
   add(frames, 3, [] { return user_audio(2000); });
-  frames.push_back(pause());
+  frames.push_back(sleep_frame());
   frames.push_back(std::make_shared<AudioBufferStartRecordingFrame>());  // already recording
   frames.push_back(std::make_shared<AudioBufferStopRecordingFrame>());
-  frames.push_back(pause());
+  frames.push_back(sleep_frame());
   frames.push_back(std::make_shared<AudioBufferStopRecordingFrame>());  // already stopped
-  frames.push_back(pause());
+  frames.push_back(sleep_frame());
   Recorded r;
   run(options(1, false), frames, r);
 
@@ -219,11 +219,11 @@ BOOST_AUTO_TEST_CASE(turn_audio_ends_each_turn_with_that_turns_audio_and_up_to_a
   add(frames, 3, [] { return user_audio(1000); });
   frames.push_back(std::make_shared<UserStoppedSpeakingFrame>());
   frames.push_back(std::make_shared<BotStartedSpeakingFrame>());
-  frames.push_back(pause());
+  frames.push_back(sleep_frame());
   add(frames, 3, [] { return bot_audio(2000); });
-  frames.push_back(pause());
+  frames.push_back(sleep_frame());
   frames.push_back(std::make_shared<BotStoppedSpeakingFrame>());
-  frames.push_back(pause());
+  frames.push_back(sleep_frame());
   Recorded r;
   run(o, frames, r);
 
@@ -256,7 +256,7 @@ BOOST_AUTO_TEST_CASE(the_user_lead_in_is_trimmed_to_a_second_before_the_turn_sta
 BOOST_AUTO_TEST_CASE(a_cancel_stops_the_recording_and_emits_what_was_buffered) {
   std::vector<FramePtr> frames;
   add(frames, 3, [] { return user_audio(1000); });
-  frames.push_back(pause());
+  frames.push_back(sleep_frame());
   frames.push_back(std::make_shared<CancelFrame>());
   auto p = std::make_shared<AudioBufferProcessor>(options(1));
   Recorded r;
@@ -300,7 +300,7 @@ BOOST_AUTO_TEST_CASE(frames_pass_through_unchanged_and_in_order) {
   auto a = user_audio(1000);
   auto b = user_audio(1100);
   auto c = bot_audio(2000);
-  std::vector<FramePtr> frames{a, b, pause(), c};
+  std::vector<FramePtr> frames{a, b, sleep_frame(), c};
   Recorded r;
   auto result = run(options(1), frames, r);
   std::vector<FramePtr> audio;
