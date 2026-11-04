@@ -76,4 +76,34 @@ BOOST_AUTO_TEST_CASE(observer_reports_speaking_and_transcripts) {
   BOOST_TEST(has_type(msgs, "user-stopped-speaking"));
 }
 
+BOOST_AUTO_TEST_CASE(observer_params_given_to_the_worker_turn_off_user_transcriptions_only) {
+  RTVIObserverParams params;
+  params.user_transcription_enabled = false;
+  RunTestOptions options;
+  options.frames_to_send = {std::make_shared<BotStartedSpeakingFrame>(),
+                            std::make_shared<UserStartedSpeakingFrame>(),
+                            std::make_shared<TranscriptionFrame>("hi there", "u1", "t"),
+                            std::make_shared<UserStoppedSpeakingFrame>(), std::make_shared<SleepFrame>(0.1)};
+  options.enable_rtvi = true;
+  options.rtvi_observer_params = params;
+  auto result = run_sync(run_test(std::make_shared<PassThrough>(), std::move(options)));
+  auto msgs = rtvi_messages(result.down);
+  BOOST_TEST(!has_type(msgs, "user-transcription"));
+  BOOST_TEST(has_type(msgs, "bot-started-speaking"));
+  BOOST_TEST(has_type(msgs, "user-started-speaking"));
+  BOOST_TEST(has_type(msgs, "user-stopped-speaking"));
+}
+
+BOOST_AUTO_TEST_CASE(observer_params_are_ignored_when_rtvi_is_not_enabled) {
+  RTVIObserverParams params;
+  params.user_transcription_enabled = false;
+  RunTestOptions options;
+  options.frames_to_send = {std::make_shared<UserStartedSpeakingFrame>(),
+                            std::make_shared<TranscriptionFrame>("hi there", "u1", "t"), std::make_shared<SleepFrame>(0.1)};
+  options.enable_rtvi = false;
+  options.rtvi_observer_params = params;
+  auto result = run_sync(run_test(std::make_shared<PassThrough>(), std::move(options)));
+  BOOST_TEST(rtvi_messages(result.down).empty());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

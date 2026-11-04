@@ -47,7 +47,7 @@ PipelineWorker::PipelineWorker(FrameProcessorPtr pipeline, PipelineWorkerOptions
   }
   if (options_.enable_rtvi) {
     auto rtvi = std::make_shared<RTVIProcessor>();
-    observers.push_back(rtvi->create_rtvi_observer());
+    observers.push_back(rtvi->create_rtvi_observer(options_.rtvi_observer_params.value_or(RTVIObserverParams{})));
     rtvi->add_event_handler("on_client_ready", [r = rtvi.get()]() -> Awaitable<void> { co_await r->set_bot_ready(); });
     rtvi_ = rtvi;
   }

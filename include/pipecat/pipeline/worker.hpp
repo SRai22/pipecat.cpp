@@ -11,6 +11,7 @@
 #include "pipecat/clocks/clocks.hpp"
 #include "pipecat/pipeline/pipeline.hpp"
 #include "pipecat/pipeline/worker_observer.hpp"
+#include "pipecat/processors/frameworks/rtvi.hpp"
 #include "pipecat/workers/base_worker.hpp"
 
 namespace pipecat {
@@ -59,8 +60,12 @@ struct PipelineWorkerOptions {
   double start_timeout_secs = START_TIMEOUT_SECS;
   std::unique_ptr<BaseClock> clock;
   std::shared_ptr<void> app_resources;
-  /// Prepends an RTVIProcessor and adds its observer.
+  /// Prepends an RTVIProcessor and adds its observer. (Python's PipelineTask does this by default;
+  /// here it is opt-in.)
   bool enable_rtvi = false;
+  /// What the RTVI observer reports to the client (for example `user_transcription_enabled = false`).
+  /// Only used with `enable_rtvi`; the observer's defaults apply when unset.
+  std::optional<RTVIObserverParams> rtvi_observer_params;
 };
 
 /// Runs a pipeline: pushes the StartFrame, the frames queued with

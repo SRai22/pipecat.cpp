@@ -39,6 +39,7 @@ Awaitable<RunTestResult> run_test(FrameProcessorPtr processor, RunTestOptions op
   wo.observers = options.observers;
   wo.params = options.pipeline_params;
   wo.enable_rtvi = options.enable_rtvi;
+  wo.rtvi_observer_params = options.rtvi_observer_params;
   auto worker = std::make_shared<PipelineWorker>(pipeline, std::move(wo));
 
   auto started = std::make_shared<Event>();

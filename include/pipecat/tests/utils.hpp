@@ -52,6 +52,8 @@ struct RunTestOptions {
   bool send_end_frame = true;
   double start_timeout = 1.0;
   bool enable_rtvi = false;
+  /// Passed to the worker's RTVI observer when `enable_rtvi` is set.
+  std::optional<RTVIObserverParams> rtvi_observer_params;
 };
 
 struct RunTestResult {
