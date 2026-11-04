@@ -107,4 +107,5 @@ Differences from Python worth knowing:
 
 ## Status
 
-See `progress.md` for what is ported and what remains.
+See `progress.md` for what is ported and what remains, and `checks.md` for the evidence per requirement.
+
