@@ -45,7 +45,14 @@ class Probe : public FrameProcessor {
 
   Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override {
     co_await FrameProcessor::process_frame(frame, direction);
-    if (auto* m = frame_cast<RTVIClientMessageFrame>(frame)) client_messages.push_back({m->type, m->data});
+    if (auto* m = frame_cast<RTVIClientMessageFrame>(frame)) {
+      client_messages.push_back({m->type, m->data});
+      if (m->type == "echo") {  // answer upstream, through every processor ahead of the probe
+        auto reply = std::make_shared<RTVIServerMessageFrame>();
+        reply->data = m->data;
+        co_await push_frame(reply, FrameDirection::Upstream);
+      }
+    }
     if (is<LLMContextFrame>(frame)) {
       ++turns;
       auto server_message = std::make_shared<RTVIServerMessageFrame>();
@@ -159,6 +166,15 @@ BOOST_AUTO_TEST_CASE(a_client_message_reaches_a_downstream_processor_as_an_rtvi_
   BOOST_REQUIRE_EQUAL(s->probe->client_messages.size(), 1u);
   BOOST_TEST(s->probe->client_messages[0].first == "skip-wake");
   BOOST_TEST(s->probe->client_messages[0].second.as_object().at("x").as_int64() == 1);
+}
+
+BOOST_AUTO_TEST_CASE(a_server_message_pushed_upstream_is_sent_to_the_client_once) {
+  auto s = run([](Session& session) -> Awaitable<void> {
+    co_await session.transport->send_client_message(
+        rtvi::message("client-message", json::object{{"t", "echo"}, {"d", json::object{{"x", 7}}}}, "m2"));
+    co_await sleep(Seconds(0.3));
+  });
+  BOOST_TEST(s->transport->client_messages_of_type("server-message").size() == 1u);
 }
 
 BOOST_AUTO_TEST_CASE(client_ready_is_answered_with_bot_ready_through_the_transport) {

@@ -116,8 +116,6 @@ Awaitable<void> RTVIProcessor::process_frame(FramePtr frame, FrameDirection dire
       logger::warning("Ignoring not RTVI message: {}", json::serialize(m->message));
       co_await push_frame(frame, direction);
     }
-  } else if (auto* sm = frame_cast<RTVIServerMessageFrame>(frame)) {
-    co_await send_server_message(sm->data);
   } else if (is<SystemFrame>(frame)) {
     co_await push_frame(frame, direction);
   } else if (is<EndFrame>(frame)) {
@@ -340,10 +338,10 @@ void RTVIObserver::messages_for(const FramePushed& data, std::vector<json::objec
     return;
   }
 
-  // A server message pushed anywhere in the pipeline goes to the client, like Python's RTVIObserver.
-  // One that reaches the RTVIProcessor itself is sent by the processor, so it is skipped here.
+  // A server message pushed anywhere in the pipeline goes to the client, like Python's RTVIObserver;
+  // the RTVIProcessor passes it on untouched.
   if (auto* sm = frame_cast<RTVIServerMessageFrame>(frame); sm && data.first_push) {
-    if (data.destination != static_cast<FrameProcessor*>(&rtvi_)) out.push_back(rtvi::message("server-message", sm->data));
+    out.push_back(rtvi::message("server-message", sm->data));
     return;
   }
 
