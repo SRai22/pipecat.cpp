@@ -366,6 +366,20 @@ struct UserTurnStrategies {
   void apply_defaults();
 };
 
+/// The start strategies Pipecat uses by default: VAD, then transcription.
+std::vector<std::shared_ptr<BaseUserTurnStartStrategy>> default_user_turn_start_strategies();
+
+/// The stop strategies Pipecat 1.7.0 uses by default: one `TurnAnalyzerUserTurnStopStrategy` around
+/// the Smart Turn v3 model. Needs the library built with PIPECAT_WITH_ONNXRUNTIME and the model file
+/// present (`PIPECAT_SMART_TURN_MODEL`, else `smart-turn-v3.2-cpu.onnx` in the data directory): the model
+/// is loaded when this is called, and the call throws if it cannot be. `UserTurnStrategies::apply_defaults()` still fills an empty stop list with
+/// `SpeechTimeoutUserTurnStopStrategy`, so to get Pipecat's default write
+/// `strategies.stop = default_user_turn_stop_strategies();`, optionally followed by another strategy such
+/// as a silence timeout. Several stop strategies end the turn when ANY of them decides, as they did
+/// in Pipecat 1.7.0, only with `strategies.stop_mode = StrategyMode::First`; the default
+/// (`StrategyMode::All`) waits for every one of them.
+std::vector<std::shared_ptr<BaseUserTurnStopStrategy>> default_user_turn_stop_strategies();
+
 /// Turns driven by another component (a service with its own turn detection).
 UserTurnStrategies external_user_turn_strategies(bool enable_interruptions = true);
 

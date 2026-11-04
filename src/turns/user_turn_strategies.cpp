@@ -518,6 +518,14 @@ Awaitable<std::optional<UserTurnSpeculation>> EagerUserTurnStopStrategy::take_sp
 // Containers
 //
 
+std::vector<std::shared_ptr<BaseUserTurnStartStrategy>> default_user_turn_start_strategies() {
+  return {std::make_shared<VADUserTurnStartStrategy>(), std::make_shared<TranscriptionUserTurnStartStrategy>()};
+}
+
+std::vector<std::shared_ptr<BaseUserTurnStopStrategy>> default_user_turn_stop_strategies() {
+  return {std::make_shared<TurnAnalyzerUserTurnStopStrategy>(std::make_shared<LocalSmartTurnAnalyzerV3>())};
+}
+
 void UserTurnStrategies::apply_defaults() {
   if (start.empty())
     start = {std::make_shared<VADUserTurnStartStrategy>(), std::make_shared<TranscriptionUserTurnStartStrategy>()};
