@@ -36,7 +36,7 @@ struct RunTestResult {
 /// Not a real frame: `run_test` sleeps for `sleep` seconds when it meets one. With `until` set it
 /// instead waits for that to hold and `sleep` is only the timeout (see `wait_until_frame`).
 struct SleepFrame : SystemFrame {
-  PIPECAT_FRAME(SleepFrame)
+  PIPECAT_FRAME_INLINE(SleepFrame)
   explicit SleepFrame(double sleep = 0.2) : sleep(sleep) {}
   double sleep;
   std::function<bool(const RunTestResult&)> until;

@@ -11,6 +11,10 @@ namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace json = boost::json;
 
+PIPECAT_FRAME_DEFINE(RTVIClientMessageFrame)
+PIPECAT_FRAME_DEFINE(RTVISendTextFrame)
+PIPECAT_FRAME_DEFINE(RTVIServerMessageFrame)
+
 namespace rtvi {
 json::object message(const std::string& type, json::value data, std::optional<std::string> id) {
   json::object m{{"label", MESSAGE_LABEL}, {"type", type}};

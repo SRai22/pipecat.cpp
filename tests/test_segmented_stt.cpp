@@ -18,7 +18,7 @@ constexpr size_t CHUNK_BYTES = 3200;  // 100 ms of 16-bit mono audio at 16 kHz
 
 /// Tells the mock to discard its buffered segment (a system frame, so it arrives in order).
 struct DiscardCommandFrame : SystemFrame {
-  PIPECAT_FRAME(DiscardCommandFrame)
+  PIPECAT_FRAME_INLINE(DiscardCommandFrame)
 };
 
 /// Records each segment it is given and answers with a transcript, optionally late or failing.

@@ -33,13 +33,17 @@ configure_file(cmake/version.hpp.in ${PIPECAT_GENERATED_INCLUDE_DIR}/pipecat/ver
 
 if(PIPECAT_BUILD_SHARED)
   add_library(pipecat SHARED)
-  # shortcut: exports every symbol instead of annotating ~400 classes, when a shared build needs a stable
-  # surface, add a PIPECAT_API export macro (generate_export_header) and drop this.
+  # Exports every function. Data needs PIPECAT_API (dllimport on the consumer side). A curated binary
+  # interface is the C facade's job, not this build's.
   set_target_properties(pipecat PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 else()
   add_library(pipecat STATIC)
+  target_compile_definitions(pipecat PUBLIC PIPECAT_STATIC_DEFINE)
 endif()
 add_library(pipecat::pipecat ALIAS pipecat)
+include(GenerateExportHeader)
+generate_export_header(pipecat EXPORT_MACRO_NAME PIPECAT_API
+  EXPORT_FILE_NAME ${PIPECAT_GENERATED_INCLUDE_DIR}/pipecat/export.hpp)
 # PIC so the static library can be linked into a consumer's shared object; the postfix lets Debug and
 # Release (different MSVC runtimes) install side by side.
 set_target_properties(pipecat PROPERTIES EXPORT_NAME pipecat POSITION_INDEPENDENT_CODE ON DEBUG_POSTFIX d)
@@ -145,7 +149,8 @@ install(TARGETS ${_pipecat_targets} EXPORT pipecatTargets
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(FILES ${PIPECAT_GENERATED_INCLUDE_DIR}/pipecat/version.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/pipecat)
+install(FILES ${PIPECAT_GENERATED_INCLUDE_DIR}/pipecat/version.hpp ${PIPECAT_GENERATED_INCLUDE_DIR}/pipecat/export.hpp
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/pipecat)
 install(DIRECTORY data/ DESTINATION ${CMAKE_INSTALL_DATADIR}/pipecat)
 if(PIPECAT_PREBUILT_DEPS)
   # Pasted into pipecatConfig.cmake as a quoted literal, where backslashes would be escapes.

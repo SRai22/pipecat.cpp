@@ -66,6 +66,16 @@ Mismatches fail at build time rather than at runtime:
 
 `tests/package_consumer` builds `hello_pipeline` against an installed package (CI runs it).
 
+In a shared build, frames and bus messages can cross module boundaries. Each class has an out-of-line
+first virtual function (the key function), so its vtable and `type_info` live in the pipecat library, and
+`frame_cast` agrees in every module. A static pipecat linked into several modules still gives each module
+its own copy. CI checks that `libpipecat.a` defines each frame's `type_info` once, and a Linux shared build
+checks that a hidden-visibility module sees the same `type_info` (`tests/test_cross_module.cpp`).
+
+A frame type of your own declared with `PIPECAT_FRAME(MyFrame)` needs `PIPECAT_FRAME_DEFINE(MyFrame)` in one
+`.cpp` (likewise `PIPECAT_BUS_MESSAGE` / `PIPECAT_BUS_MESSAGE_DEFINE`). For a frame that never leaves one
+module, use `PIPECAT_FRAME_INLINE(MyFrame)` instead.
+
 Model files (`silero_vad.onnx`, `smart-turn-v3.2-cpu.onnx`) are found, in order, in `$PIPECAT_DATA_DIR`,
 `<exe dir>/../share/pipecat`, `<exe dir>/data`, then the source tree's `data/`. Pass
 `-DPIPECAT_EMBED_SOURCE_DATA_DIR=OFF` when packaging so no source path is compiled in.

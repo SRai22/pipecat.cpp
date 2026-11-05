@@ -2,6 +2,34 @@
 
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
+BusMessage::~BusMessage() = default;
+PIPECAT_BUS_MESSAGE_DEFINE(BusDataMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusSystemMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusFrameMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusTTSSpeakMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusFlushProgressMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusActivateWorkerMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusDeactivateWorkerMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusEndMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusEndWorkerMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusCancelMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusCancelWorkerMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusAddWorkerMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusWorkerRegistryMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusWorkerReadyMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusWorkerErrorMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusWorkerLocalErrorMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusJobRequestMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusJobResponseMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusJobResponseUrgentMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusJobUpdateMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusJobUpdateUrgentMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusJobUpdateRequestMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusJobCancelMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusJobStreamStartMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusJobStreamDataMessage)
+PIPECAT_BUS_MESSAGE_DEFINE(BusJobStreamEndMessage)
+
 const char* to_string(JobStatus status) {
   switch (status) {
     case JobStatus::Completed: return "completed";

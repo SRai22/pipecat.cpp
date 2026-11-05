@@ -57,8 +57,20 @@ enum class KeypadEntry : char {
   SEVEN = '7', EIGHT = '8', NINE = '9', ZERO = '0', POUND = '#', STAR = '*',
 };
 
-// Declares the type name used in frame names and a copy-based clone().
-#define PIPECAT_FRAME(Cls)                                                       \
+// Declares the type name used in frame names and a copy-based clone(). They are defined out of line by
+// PIPECAT_FRAME_DEFINE(Cls) in one .cpp, which makes type_name() the key function: the vtable and type_info
+// then live in that one module, so frame_cast works across shared-library boundaries.
+#define PIPECAT_FRAME(Cls)                  \
+ public:                                    \
+  const char* type_name() const override; \
+  FramePtr clone() const override;
+
+#define PIPECAT_FRAME_DEFINE(Cls)                         \
+  const char* Cls::type_name() const { return #Cls; }     \
+  FramePtr Cls::clone() const { return std::make_shared<Cls>(*this); }
+
+// For a frame used only inside one module (e.g. in an anonymous namespace): no PIPECAT_FRAME_DEFINE needed.
+#define PIPECAT_FRAME_INLINE(Cls)                                                \
  public:                                                                         \
   const char* type_name() const override { return #Cls; }                        \
   FramePtr clone() const override { return std::make_shared<Cls>(*this); }
@@ -66,7 +78,7 @@ enum class KeypadEntry : char {
 struct Frame {
   Frame();
   Frame(const Frame& other) = default;
-  virtual ~Frame() = default;
+  virtual ~Frame();
 
   /// Class name, e.g. "TextFrame".
   virtual const char* type_name() const { return "Frame"; }
@@ -134,7 +146,7 @@ bool matches_any(const FramePtr& f, const std::vector<FrameTypeTest>& types);
 struct AudioRawFrame {
   AudioRawFrame() = default;
   AudioRawFrame(std::string audio, int sample_rate, int num_channels);
-  virtual ~AudioRawFrame() = default;
+  virtual ~AudioRawFrame();
   std::string audio;  ///< Raw 16-bit PCM bytes.
   int sample_rate = 0;
   int num_channels = 1;
@@ -145,14 +157,14 @@ struct ImageRawFrame {
   ImageRawFrame() = default;
   ImageRawFrame(std::string image, std::pair<int, int> size, std::optional<std::string> format)
       : image(std::move(image)), size(size), format(std::move(format)) {}
-  virtual ~ImageRawFrame() = default;
+  virtual ~ImageRawFrame();
   std::string image;
   std::pair<int, int> size;
   std::optional<std::string> format;
 };
 
 struct FileRawFrame {
-  virtual ~FileRawFrame() = default;
+  virtual ~FileRawFrame();
   std::string file;
   std::string type;  ///< "url" or "base64".
   std::optional<std::string> filename;
@@ -160,7 +172,7 @@ struct FileRawFrame {
 };
 
 struct DTMFFrame {
-  virtual ~DTMFFrame() = default;
+  virtual ~DTMFFrame();
 };
 
 //

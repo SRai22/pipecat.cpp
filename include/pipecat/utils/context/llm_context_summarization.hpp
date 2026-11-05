@@ -8,6 +8,7 @@
 
 #include <boost/json.hpp>
 
+#include "pipecat/export.hpp"
 #include "pipecat/version.hpp"
 
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
@@ -18,7 +19,7 @@ class LLMService;
 /// Used when `summarization_timeout` is unset on a request.
 inline constexpr double DEFAULT_SUMMARIZATION_TIMEOUT = 120.0;
 
-extern const char* const DEFAULT_SUMMARIZATION_PROMPT;
+PIPECAT_API extern const char* const DEFAULT_SUMMARIZATION_PROMPT;
 
 /// How a summary is generated; used by automatic and manual summarization.
 struct LLMContextSummaryConfig {

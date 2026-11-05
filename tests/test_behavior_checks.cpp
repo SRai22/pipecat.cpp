@@ -16,7 +16,7 @@ namespace {
 
 /// A frame no built-in processor knows, pushed upstream by an application processor.
 struct PairUpdatedFrame : ControlFrame {
-  PIPECAT_FRAME(PairUpdatedFrame)
+  PIPECAT_FRAME_INLINE(PairUpdatedFrame)
 };
 
 /// Awaits a long operation inside process_frame for a text frame saying "slow".

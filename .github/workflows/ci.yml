@@ -10,16 +10,32 @@ jobs:
     strategy:
       matrix:
         compiler: [g++-14, clang++-18]
+        shared: ['OFF']
+        include:
+          - compiler: g++-14
+            shared: 'ON'
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y libboost-all-dev libssl-dev ninja-build g++-14 clang-18
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} \
+            -DPIPECAT_BUILD_SHARED=${{ matrix.shared }}
       - name: Build
         run: cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      # A key function puts a frame's type_info in one object file; without it every user has a weak copy.
+      - name: Frame type_info has one home
+        if: matrix.shared == 'OFF'
+        run: |
+          n=$(nm -C --defined-only build/libpipecat.a | grep -c "typeinfo for pipecat::[^:]*::TextFrame$" || true)
+          echo "objects defining typeinfo for TextFrame: $n"
+          test "$n" -eq 1
+      - name: Frame type_info is exported (sanity check)
+        if: matrix.shared == 'ON'
+        run: nm -C -D --defined-only build/libpipecat.so | grep "typeinfo for pipecat::[^:]*::TextFrame$"
       - name: Install
         run: cmake --install build --prefix ${{ runner.temp }}/pipecat
       - name: Build against the installed package

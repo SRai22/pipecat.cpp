@@ -20,14 +20,19 @@ namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 class BaseWorker;
 
+// Out-of-line type_name() (defined by PIPECAT_BUS_MESSAGE_DEFINE) anchors the vtable and type_info in one
+// module, as PIPECAT_FRAME does for frames.
 #define PIPECAT_BUS_MESSAGE(Cls) \
  public:                         \
-  const char* type_name() const override { return #Cls; }
+  const char* type_name() const override;
+
+#define PIPECAT_BUS_MESSAGE_DEFINE(Cls) \
+  const char* Cls::type_name() const { return #Cls; }
 
 struct BusMessage {
   explicit BusMessage(std::string source, std::optional<std::string> target = std::nullopt)
       : id(obj_id()), source(std::move(source)), target(std::move(target)) {}
-  virtual ~BusMessage() = default;
+  virtual ~BusMessage();
   virtual const char* type_name() const { return "BusMessage"; }
   virtual bool is_system() const { return false; }
   virtual bool is_local() const { return false; }

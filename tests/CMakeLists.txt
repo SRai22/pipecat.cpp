@@ -4,6 +4,7 @@ add_executable(pipecat_tests
   test_asyncio.cpp
   test_audio_buffer.cpp
   test_behavior_checks.cpp
+  test_cross_module.cpp
   test_elevenlabs_http_stt.cpp
   test_elevenlabs_tts.cpp
   test_expressive.cpp
@@ -27,6 +28,17 @@ add_executable(pipecat_tests
 target_link_libraries(pipecat_tests PRIVATE pipecat::pipecat pipecat_testing)
 pipecat_copy_runtime_dlls(pipecat_tests)
 target_precompile_headers(pipecat_tests PRIVATE ${PROJECT_SOURCE_DIR}/include/pipecat/frames/frames.hpp)
+
+# A separate shared module with hidden visibility, the setting under which duplicated type_info breaks
+# dynamic_cast. Built into the tests' output folder so Windows finds the DLL.
+add_library(pipecat_cross_module SHARED cross_module/cross_module.cpp)
+target_compile_definitions(pipecat_cross_module PRIVATE PIPECAT_CROSS_MODULE_BUILD)
+target_link_libraries(pipecat_cross_module PRIVATE pipecat::pipecat)
+set_target_properties(pipecat_cross_module PROPERTIES
+  CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+target_include_directories(pipecat_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(pipecat_tests PRIVATE pipecat_cross_module)
 
 # Link the compiled Boost.Test library when there is one (system Boost); otherwise (the Windows
 # third-party tree ships headers only) compile the header-only runner into main.cpp.
