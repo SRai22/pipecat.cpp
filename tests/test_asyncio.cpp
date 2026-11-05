@@ -2,8 +2,19 @@
 
 #include "pipecat/testing/utils.hpp"
 #include "pipecat/utils/asyncio.hpp"
+#include "pipecat/utils/base_object.hpp"
 
 using namespace pipecat;
+
+namespace {
+
+class EventSource : public BaseObject {
+ public:
+  EventSource() : BaseObject("EventSource") { register_event_handler("on_ping"); }
+  Awaitable<void> ping() { co_await call_event_handler("on_ping"); }
+};
+
+}  // namespace
 
 BOOST_AUTO_TEST_SUITE(asyncio)
 
@@ -129,6 +140,65 @@ BOOST_AUTO_TEST_CASE(value_is_returned) {
     q.put_nowait(5);
     int v = co_await wait_for(q.get(), Seconds(1));
     BOOST_TEST(v == 5);
+  }());
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE(event_handler_tasks)
+
+BOOST_AUTO_TEST_CASE(a_handler_that_calls_cleanup_does_not_wait_for_itself) {
+  run_sync([]() -> Awaitable<void> {
+    TaskManager tm(co_await asio::this_coro::executor);
+    EventSource source;
+    co_await source.setup(tm);
+    bool finished = false;
+    source.add_event_handler("on_ping", [&]() -> Awaitable<void> {
+      co_await wait_for(source.cleanup(), Seconds(2));  // nested coroutine, as a real handler would
+      finished = true;
+    });
+    co_await source.ping();
+    BOOST_TEST(co_await wait_until([&] { return finished; }, 1.0));
+    co_await source.cleanup();
+  }());
+}
+
+BOOST_AUTO_TEST_CASE(cleanup_still_waits_for_the_other_handlers) {
+  run_sync([]() -> Awaitable<void> {
+    TaskManager tm(co_await asio::this_coro::executor);
+    EventSource source;
+    co_await source.setup(tm);
+    Event release;
+    bool finished = false;
+    source.add_event_handler("on_ping", [&]() -> Awaitable<void> {
+      co_await release.wait();
+      finished = true;
+    });
+    co_await source.ping();
+    auto releaser = [&]() -> Awaitable<void> {
+      co_await sleep(Seconds(0.05));
+      release.set();
+    };
+    tm.create_task(releaser(), "releaser");
+    co_await source.cleanup();
+    BOOST_TEST(finished);
+  }());
+}
+
+BOOST_AUTO_TEST_CASE(a_handler_may_outlive_the_object_that_fired_it) {
+  run_sync([]() -> Awaitable<void> {
+    TaskManager tm(co_await asio::this_coro::executor);
+    auto finished = std::make_shared<bool>(false);
+    {
+      auto source = std::make_unique<EventSource>();
+      co_await source->setup(tm);
+      source->add_event_handler("on_ping", [finished]() -> Awaitable<void> {
+        co_await sleep(Seconds(0.02));
+        *finished = true;
+      });
+      co_await source->ping();
+    }
+    BOOST_TEST(co_await wait_until([&] { return *finished; }, 1.0));
   }());
 }
 

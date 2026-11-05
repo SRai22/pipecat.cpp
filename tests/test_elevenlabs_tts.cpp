@@ -54,9 +54,10 @@ FramePtr wait_messages(std::string text, size_t n = 1) {
 
 /// Runs `frames` through a TTS service pointed at a mock server.
 Awaitable<Observed> run_against_mock(ElevenLabsTTSOptions options, std::vector<FramePtr> frames,
-                                     int audio_out_sample_rate = 24000) {
+                                     int audio_out_sample_rate = 24000,
+                                     MockWebsocketServer::Handler handler = answer_like_elevenlabs) {
   auto ex = co_await asio::this_coro::executor;
-  MockWebsocketServer server(ex, answer_like_elevenlabs);
+  MockWebsocketServer server(ex, std::move(handler));
   current_server = &server;
   options.api_key = "secret";
   options.voice_id = options.voice_id.empty() ? "voice1" : options.voice_id;
@@ -92,8 +93,41 @@ size_t error_count(const std::vector<FramePtr>& frames) {
   return n;
 }
 
-Observed observe(ElevenLabsTTSOptions options, std::vector<FramePtr> frames, int rate = 24000) {
-  return run_sync(run_against_mock(std::move(options), std::move(frames), rate));
+Observed observe(ElevenLabsTTSOptions options, std::vector<FramePtr> frames, int rate = 24000,
+                 MockWebsocketServer::Handler handler = answer_like_elevenlabs) {
+  return run_sync(run_against_mock(std::move(options), std::move(frames), rate, std::move(handler)));
+}
+
+/// Answers text with one chunk of `audio_bytes` zero bytes timed by `chars` / `starts_ms`, and a close
+/// with isFinal, as ElevenLabs does.
+MockWebsocketServer::Handler answer_with_alignment(size_t audio_bytes, std::vector<std::string> chars,
+                                                   std::vector<int> starts_ms) {
+  return [=](const std::string& message) -> std::vector<std::string> {
+    auto msg = json::parse(message).as_object();
+    auto* id = msg.if_contains("context_id");
+    if (!id || !id->is_string()) return {};
+    if (auto* close = msg.if_contains("close_context"); close && close->is_bool() && close->as_bool())
+      return {json::serialize(json::object{{"contextId", id->as_string()}, {"isFinal", true}})};
+    auto* text = msg.if_contains("text");
+    if (!text || !text->is_string() || text->as_string() == " " || text->as_string().empty()) return {};
+    json::array c, s, d;
+    for (auto& ch : chars) c.emplace_back(ch);
+    for (int ms : starts_ms) s.emplace_back(ms), d.emplace_back(10);
+    json::object reply{{"contextId", id->as_string()},
+                       {"audio", std::string(audio_bytes / 3 * 4, 'A')},  // base64 of zeros
+                       {"alignment", json::object{{"chars", c}, {"charStartTimesMs", s}, {"charDurationsMs", d}}}};
+    return {json::serialize(reply)};
+  };
+}
+
+/// The TTS frames that went downstream, as "word" entries and audio byte counts, in order.
+std::vector<std::string> spoken_sequence(const std::vector<FramePtr>& frames) {
+  std::vector<std::string> out;
+  for (auto& f : frames) {
+    if (auto* t = frame_cast<TTSTextFrame>(f)) out.push_back("text:" + t->text);
+    if (auto* a = frame_cast<TTSAudioRawFrame>(f)) out.push_back("audio:" + std::to_string(a->audio.size()));
+  }
+  return out;
 }
 
 }  // namespace
@@ -300,6 +334,39 @@ BOOST_AUTO_TEST_CASE(a_url_setting_change_does_not_connect_a_lazy_service_but_is
   BOOST_REQUIRE_EQUAL(used.connections.size(), 1u);
   BOOST_TEST(used.connections[0].target.find("/voice2/") != std::string::npos);
   BOOST_TEST(used.connections[0].target.find("&language_code=fr") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(words_are_placed_in_the_audio_where_they_start) {
+  // 16 kHz: 32 bytes per ms. 12600 bytes = 393.75 ms; "there" starts at 150 ms = byte 4800.
+  auto handler = answer_with_alignment(12600, {"H", "i", " ", "t", "h", "e", "r", "e", " "},
+                                       {0, 50, 100, 150, 200, 250, 300, 350, 380});
+  auto seen = observe({}, {speak("Hi there"), wait_messages("Hi there"), quiet()}, 16000, handler);
+  auto seq = spoken_sequence(seen.result.down);
+  std::vector<std::string> expected{"text:Hi", "audio:4800", "text:there", "audio:7800"};
+  BOOST_TEST(seq == expected, boost::test_tools::per_element());
+}
+
+BOOST_AUTO_TEST_CASE(a_word_still_open_at_the_end_of_the_context_is_pushed_on_is_final) {
+  // No trailing space in the alignment: "there" only ends with the context.
+  auto handler = answer_with_alignment(9600, {"H", "i", " ", "t", "h", "e", "r", "e"}, {0, 50, 100, 150, 200, 250, 300, 350});
+  std::vector<FramePtr> frames{std::make_shared<LLMFullResponseStartFrame>(), std::make_shared<LLMTextFrame>("Hi there."),
+                               std::make_shared<LLMFullResponseEndFrame>(), wait_messages("close_context"), quiet()};
+  auto seen = observe({}, frames, 16000, handler);
+  auto seq = spoken_sequence(seen.result.down);
+  std::vector<std::string> expected{"text:Hi", "audio:9600", "text:there"};
+  BOOST_TEST(seq == expected, boost::test_tools::per_element());
+}
+
+BOOST_AUTO_TEST_CASE(without_word_timestamps_the_sentence_is_one_text_frame) {
+  ElevenLabsTTSOptions options;
+  options.word_timestamps = false;
+  auto handler = answer_with_alignment(9600, {"H", "i", " "}, {0, 50, 100});
+  auto seen = observe(options, {speak("Hi there"), wait_messages("Hi there"), quiet()}, 16000, handler);
+  std::vector<std::string> texts;
+  for (auto& item : spoken_sequence(seen.result.down))
+    if (item.starts_with("text:")) texts.push_back(item);
+  std::vector<std::string> expected{"text:Hi there"};
+  BOOST_TEST(texts == expected, boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

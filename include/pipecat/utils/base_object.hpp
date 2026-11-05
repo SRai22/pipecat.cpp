@@ -39,8 +39,9 @@ struct handler_traits<R (C::*)(Args...)> : handler_traits<R (C::*)(Args...) cons
 /// callables added with `add_event_handler`. A handler takes exactly the
 /// argument types the event is fired with (documented on each class) and
 /// returns `Awaitable<void>` or `void`. Unlike Python, the object is not passed
-/// to the handler: capture it if needed. Asynchronous events (the default)
-/// run each handler in a task of its own; synchronous ones are awaited.
+/// to the handler: capture it if needed, by raw or weak pointer (a shared_ptr to
+/// the object holding the handler is a reference cycle). Asynchronous events (the
+/// default) run each handler in a task of its own; synchronous ones are awaited.
 class BaseObject {
  public:
   explicit BaseObject(std::string name);
@@ -58,7 +59,7 @@ class BaseObject {
 
   /// Wires the object up with a task manager. Owners call it on their children.
   virtual Awaitable<void> setup(TaskManager& task_manager);
-  /// Waits for running event handlers to finish.
+  /// Waits for running event handlers to finish, except the one calling it (if any).
   virtual Awaitable<void> cleanup();
 
   /// Creates a task named "<this>::<name>" on the task manager.
@@ -135,6 +136,16 @@ class BaseObject {
     bool sync = false;
     std::vector<Handler> handlers;
   };
+  // Shared with the handler tasks, which may outlive the object.
+  struct EventTasks {
+    struct Running {
+      std::string event;
+      Executor strand;  ///< The task's own strand: how cleanup() recognizes its caller.
+    };
+    std::map<uint64_t, Running> running;
+    uint64_t next_id = 0;
+    Condition changed;
+  };
 
   void handle_event_exception(const std::string& event, const std::exception_ptr& e);
   void spawn_event_task(Executor ex, const std::string& event, Awaitable<void> coro);
@@ -144,8 +155,7 @@ class BaseObject {
   TaskManager* task_manager_ = nullptr;
   std::map<std::string, EventInfo> events_;
   uint64_t next_handler_id_ = 0;
-  int running_event_tasks_ = 0;
-  Condition event_tasks_done_;
+  std::shared_ptr<EventTasks> event_tasks_ = std::make_shared<EventTasks>();
 };
 
 }  // namespace pipecat

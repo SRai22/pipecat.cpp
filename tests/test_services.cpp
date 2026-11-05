@@ -84,3 +84,43 @@ BOOST_AUTO_TEST_CASE(url_carries_format_and_commit_strategy) {
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+namespace {
+
+/// Never transcribes, so only the p99 timer can end the TTFB measurement.
+class SilentSTT : public STTService {
+ public:
+  explicit SilentSTT(double p99)
+      : STTService(json::object{}, STTServiceOptions{.ttfs_p99_latency = p99}, "SilentSTT") {}
+  Awaitable<void> run_stt(const std::string&) override { co_return; }
+};
+
+int ttfb_reports(const RunTestResult& result) {
+  int n = 0;
+  for (auto& f : result.down)
+    if (auto* m = frame_cast<MetricsFrame>(f))
+      for (auto& d : m->data)
+        if (auto* t = dynamic_cast<TTFBMetricsData*>(d.get()); t && t->value > 0) ++n;
+  return n;
+}
+
+int run_ttfb(bool interrupt) {
+  PipelineParams params;
+  params.enable_metrics = true;
+  std::vector<FramePtr> frames{std::make_shared<VADUserStartedSpeakingFrame>(0.2),
+                               std::make_shared<VADUserStoppedSpeakingFrame>(0.2)};
+  if (interrupt) frames.push_back(std::make_shared<InterruptionFrame>());
+  frames.push_back(std::make_shared<SleepFrame>(0.3));  // past the 0.1 s p99 timer: checks nothing happens
+  auto result = run_sync(run_test(std::make_shared<SilentSTT>(0.1), {.frames_to_send = frames, .pipeline_params = params}));
+  return ttfb_reports(result);
+}
+
+}  // namespace
+
+BOOST_AUTO_TEST_SUITE(stt_ttfb)
+
+BOOST_AUTO_TEST_CASE(the_p99_timer_ends_a_measurement_with_no_final_transcript) { BOOST_TEST(run_ttfb(false) == 1); }
+
+BOOST_AUTO_TEST_CASE(an_interruption_drops_the_measurement_in_flight) { BOOST_TEST(run_ttfb(true) == 0); }
+
+BOOST_AUTO_TEST_SUITE_END()

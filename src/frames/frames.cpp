@@ -6,11 +6,24 @@
 #include <mutex>
 #include <unordered_map>
 
+#include "pipecat/processors/frame_processor.hpp"
+
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 uint64_t obj_id() {
   static std::atomic<uint64_t> next{0};
   return next++;
+}
+
+ProcessorRef::ProcessorRef(FrameProcessor* processor) {
+  if (!processor) return;
+  processor_ = processor->weak_from_this();  // empty for a processor not owned by a shared_ptr
+  id_ = processor->id();
+  name_ = processor->name();
+}
+
+bool ProcessorRef::operator==(const FrameProcessor* processor) const {
+  return processor ? id_ == processor->id() : !id_;
 }
 
 namespace {

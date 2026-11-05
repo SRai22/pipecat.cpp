@@ -124,6 +124,31 @@ BOOST_AUTO_TEST_CASE(function_call_errors_report_failure) {
   BOOST_TEST(saw_error);
 }
 
+BOOST_AUTO_TEST_CASE(a_kept_result_callback_does_nothing_once_the_service_is_gone) {
+  auto context = std::make_shared<LLMContext>(json::array{json::object{{"role", "user"}, {"content", "Weather?"}}});
+  LLMContextAggregatorPair pair(context);
+  auto llm = std::make_shared<MockLLMService>(true);
+  FunctionCallResultCallback kept;
+  // An async call: the handler returns at once and keeps the callback to answer later.
+  llm->register_function(
+      "get_weather", [&](FunctionCallParams& p) -> Awaitable<void> {
+        kept = p.result_callback;
+        co_return;
+      },
+      false);
+  auto pipeline = std::make_shared<Pipeline>(std::vector<FrameProcessorPtr>{pair.user(), llm, pair.assistant()});
+  run_sync(run_test(pipeline, {.frames_to_send = {std::make_shared<LLMRunFrame>(),
+                                                  wait_until_frame([&] { return bool(kept); })}}));
+  BOOST_REQUIRE(kept);
+  auto messages = context->messages().size();
+
+  BOOST_CHECK_NO_THROW(run_sync(kept(json::object{{"temp", 20}}, std::nullopt)));  // after cleanup
+  pipeline.reset();
+  llm.reset();
+  BOOST_CHECK_NO_THROW(run_sync(kept(json::object{{"temp", 21}}, std::nullopt)));  // after destruction
+  BOOST_TEST(context->messages().size() == messages);
+}
+
 BOOST_AUTO_TEST_CASE(concatenate_text_parts) {
   BOOST_TEST(concatenate_aggregated_text({{"Hello", false}, {"world", false}}) == "Hello world");
   BOOST_TEST(concatenate_aggregated_text({{"Hel", true}, {"lo ", true}, {"there", true}}) == "Hello there");

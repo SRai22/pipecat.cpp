@@ -1,5 +1,7 @@
 #include "pipecat/services/elevenlabs/tts.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <format>
 #include <initializer_list>
 #include <stdexcept>
@@ -26,6 +28,12 @@ json::object initial_settings(const ElevenLabsTTSOptions& o) {
   return s;
 }
 
+TTSServiceOptions tts_options(const ElevenLabsTTSOptions& o) {
+  auto tts = o.tts;
+  if (o.word_timestamps) tts.push_text_frames = false;  // words replace the per-sentence text frames
+  return tts;
+}
+
 bool changed_any(const json::object& changed, std::initializer_list<const char*> keys) {
   for (auto k : keys)
     if (changed.contains(k)) return true;
@@ -46,7 +54,7 @@ std::string output_format_from_sample_rate(int sample_rate) {
 }
 
 ElevenLabsTTSService::ElevenLabsTTSService(ElevenLabsTTSOptions options)
-    : TTSService(initial_settings(options), options.tts, "ElevenLabsTTSService"),
+    : TTSService(initial_settings(options), tts_options(options), "ElevenLabsTTSService"),
       eleven_(std::move(options)) {
   ws_ = std::make_unique<WebsocketConnection>(
       *this, [this]() { return WebsocketClient::connect(build_url(), {{"xi-api-key", eleven_.api_key}}); },
@@ -59,6 +67,7 @@ ElevenLabsTTSService::ElevenLabsTTSService(ElevenLabsTTSOptions options)
         context_init_sent_.clear();
         pending_final_.clear();
         finish_on_final_.clear();
+        partial_word_.clear();
         co_await call_event_handler("on_connected");
       });
 }
@@ -145,6 +154,7 @@ Awaitable<void> ElevenLabsTTSService::on_audio_context_interrupted(const std::st
   context_init_sent_.erase(context_id);
   pending_final_.erase(context_id);
   finish_on_final_.erase(context_id);
+  partial_word_.erase(context_id);
 }
 
 json::object ElevenLabsTTSService::current_voice_settings() const {
@@ -212,13 +222,69 @@ Awaitable<void> ElevenLabsTTSService::on_message(WebsocketMessage m) {
     }
     finish_on_final_.erase(context_id);
     context_init_sent_.erase(context_id);
+    if (auto partial = partial_word_.find(context_id); partial != partial_word_.end()) {
+      auto word = std::move(partial->second);
+      partial_word_.erase(partial);
+      co_await push_word(context_id, std::move(word));
+    }
     co_await remove_audio_context(context_id);
     co_return;
   }
+  std::string pcm;
   if (auto* audio = msg.if_contains("audio"); audio && audio->is_string() && !audio->as_string().empty())
-    co_await append_audio(context_id, base64_decode(audio->as_string()));
+    pcm = base64_decode(audio->as_string());
+  const json::object* alignment = nullptr;
+  if (auto* a = msg.if_contains("alignment"); eleven_.word_timestamps && a && a->is_object()) alignment = &a->as_object();
+  if (alignment) {
+    co_await append_aligned_audio(context_id, std::move(pcm), alignment);
+  } else if (!pcm.empty()) {
+    co_await append_audio(context_id, std::move(pcm));
+  }
   if (auto* err = msg.if_contains("error"); err && !err->is_null())
     co_await push_error("ElevenLabs error: " + json::serialize(*err));
+}
+
+Awaitable<void> ElevenLabsTTSService::push_word(const std::string& context_id, std::string word) {
+  if (word.empty()) co_return;
+  auto t = std::make_shared<TTSTextFrame>(std::move(word), "word");
+  t->context_id = context_id;
+  t->will_be_spoken = true;
+  co_await append_to_audio_context(context_id, t);
+}
+
+Awaitable<void> ElevenLabsTTSService::append_aligned_audio(const std::string& context_id, std::string pcm,
+                                                           const json::object* alignment) {
+  // `alignment` times each character from the start of this chunk's audio. A word's frame goes into the
+  // audio where the word starts, so the output transport sends it as that word plays. A word that began in
+  // an earlier chunk is placed at the start of the chunk where it ends.
+  const json::array* chars = nullptr;
+  const json::array* starts = nullptr;
+  if (auto* c = alignment->if_contains("chars"); c && c->is_array()) chars = &c->as_array();
+  if (auto* s = alignment->if_contains("charStartTimesMs"); s && s->is_array()) starts = &s->as_array();
+  auto& partial = partial_word_[context_id];
+  const double bytes_per_ms = sample_rate() * 2 / 1000.0;
+  size_t word_start_byte = 0;
+  size_t written = 0;
+  for (size_t i = 0; chars && i < chars->size(); ++i) {
+    if (!(*chars)[i].is_string()) continue;
+    std::string ch((*chars)[i].as_string());
+    const bool space = ch.empty() || std::all_of(ch.begin(), ch.end(), [](unsigned char c) { return std::isspace(c); });
+    if (space) {
+      if (partial.empty()) continue;
+      auto end = std::min(std::max(word_start_byte, written), pcm.size());
+      if (end > written) co_await append_audio(context_id, pcm.substr(written, end - written));
+      written = std::max(written, end);
+      co_await push_word(context_id, std::exchange(partial, {}));
+      continue;
+    }
+    if (partial.empty()) {
+      double ms = 0;
+      if (starts && i < starts->size() && (*starts)[i].is_number()) ms = (*starts)[i].to_number<double>();
+      word_start_byte = std::min(static_cast<size_t>(std::max(ms, 0.0) * bytes_per_ms) & ~size_t{1}, pcm.size());
+    }
+    partial += ch;
+  }
+  if (written < pcm.size()) co_await append_audio(context_id, pcm.substr(written));
 }
 
 }  // namespace pipecat

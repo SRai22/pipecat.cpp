@@ -37,8 +37,11 @@ Awaitable<FrameProcessor*> ServiceSwitcherStrategy::set_active_if_available(Fram
 }
 
 Awaitable<FrameProcessor*> ServiceSwitcherStrategyManual::handle_frame(const FramePtr& frame, FrameDirection) {
-  if (auto* manual = frame_cast<ManuallySwitchServiceFrame>(frame)) co_return co_await set_active_if_available(manual->service);
-  co_return nullptr;
+  auto* manual = frame_cast<ManuallySwitchServiceFrame>(frame);
+  if (!manual) co_return nullptr;
+  // By id, not lock(): a managed service is alive (the switcher holds it) even if no shared_ptr owns it.
+  auto it = std::ranges::find_if(services(), [&](const FrameProcessorPtr& s) { return manual->service == s.get(); });
+  co_return co_await set_active_if_available(it == services().end() ? nullptr : it->get());
 }
 
 //
@@ -145,8 +148,9 @@ std::vector<FrameProcessor*> ServiceSwitcher::inactive_update_targets(const Serv
 
   // An addressed update goes to its service alone, active or not. One addressed elsewhere in the
   // pipeline is left for the switcher that manages it.
-  if (frame.service != nullptr) {
-    if (std::ranges::find(inactive, frame.service) != inactive.end()) return {frame.service};
+  if (frame.service) {
+    auto it = std::ranges::find_if(inactive, [&](FrameProcessor* s) { return frame.service == s; });
+    if (it != inactive.end()) return {*it};
     return {};
   }
 

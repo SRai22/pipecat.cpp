@@ -59,6 +59,9 @@ Awaitable<void> STTService::process_frame(FramePtr frame, FrameDirection directi
   } else if (is<VADUserStartedSpeakingFrame>(frame)) {
     if (ttfb_timeout_task_) co_await cancel_task(std::exchange(ttfb_timeout_task_, nullptr));
     co_await on_user_started_speaking();
+  } else if (is<InterruptionFrame>(frame)) {
+    // As Python's _reset_stt_ttfb_state: a measurement in flight is stale after an interruption.
+    co_await cancel_ttfb_timeout();
   } else if (is<VADUserStoppedSpeakingFrame>(frame)) {
     // STT TTFB: from the end of speech to the final transcript.
     co_await start_ttfb_metrics();

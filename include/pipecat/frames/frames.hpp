@@ -41,6 +41,28 @@ using FramePtr = std::shared_ptr<Frame>;
 /// Process-wide unique, increasing identifier (obj_id in Python).
 uint64_t obj_id();
 
+/// A frame's reference to a processor. It does not keep the processor alive, and `lock()` is null once
+/// the processor is gone. Comparisons use the processor's id, which is never reused. Implicit from a
+/// pointer, so `frame->processor = this` works.
+class ProcessorRef {
+ public:
+  ProcessorRef() = default;
+  ProcessorRef(std::nullptr_t) {}
+  ProcessorRef(FrameProcessor* processor);
+
+  std::shared_ptr<FrameProcessor> lock() const { return processor_.lock(); }
+  /// The processor's name, kept for logging after it is gone.
+  const std::string& name() const { return name_; }
+  explicit operator bool() const { return id_.has_value(); }
+  bool operator==(const ProcessorRef& other) const { return id_ == other.id_; }
+  bool operator==(const FrameProcessor* processor) const;
+
+ private:
+  std::weak_ptr<FrameProcessor> processor_;
+  std::optional<uint64_t> id_;
+  std::string name_;
+};
+
 /// Text type names (TextType in Python). Services may use their own strings.
 namespace TextType {
 inline constexpr const char* BACKCHANNEL = "backchannel";
@@ -491,7 +513,7 @@ struct ErrorFrame : SystemFrame {
   std::string error;
   /// Deprecated since 1.8.0 in Python; still cancels the pipeline.
   bool fatal = false;
-  FrameProcessor* processor = nullptr;
+  ProcessorRef processor;
   std::exception_ptr exception;
   std::optional<ErrorCategory> category;
 };
@@ -503,14 +525,14 @@ struct FatalErrorFrame : ErrorFrame {
 
 struct FrameProcessorPauseUrgentFrame : SystemFrame {
   PIPECAT_FRAME(FrameProcessorPauseUrgentFrame)
-  explicit FrameProcessorPauseUrgentFrame(FrameProcessor* processor = nullptr) : processor(processor) {}
-  FrameProcessor* processor;
+  explicit FrameProcessorPauseUrgentFrame(ProcessorRef processor = nullptr) : processor(std::move(processor)) {}
+  ProcessorRef processor;
 };
 
 struct FrameProcessorResumeUrgentFrame : SystemFrame {
   PIPECAT_FRAME(FrameProcessorResumeUrgentFrame)
-  explicit FrameProcessorResumeUrgentFrame(FrameProcessor* processor = nullptr) : processor(processor) {}
-  FrameProcessor* processor;
+  explicit FrameProcessorResumeUrgentFrame(ProcessorRef processor = nullptr) : processor(std::move(processor)) {}
+  ProcessorRef processor;
 };
 
 struct InterruptionFrame : SystemFrame {
@@ -777,8 +799,8 @@ struct ClientConnectedFrame : SystemFrame {
 
 struct FrameProcessorResumeFrame : SystemFrame {
   PIPECAT_FRAME(FrameProcessorResumeFrame)
-  explicit FrameProcessorResumeFrame(FrameProcessor* processor = nullptr) : processor(processor) {}
-  FrameProcessor* processor;
+  explicit FrameProcessorResumeFrame(ProcessorRef processor = nullptr) : processor(std::move(processor)) {}
+  ProcessorRef processor;
 };
 
 struct UserIdleTimeoutUpdateFrame : SystemFrame {
@@ -838,7 +860,7 @@ struct ProposedUserStoppedSpeakingFrame : ControlFrame {
 
 struct ServiceSwitcherRequestMetadataFrame : ControlFrame {
   PIPECAT_FRAME(ServiceSwitcherRequestMetadataFrame)
-  FrameProcessor* service = nullptr;
+  ProcessorRef service;
 };
 
 struct WorkerFrame : ControlFrame {
@@ -895,8 +917,8 @@ struct HeartbeatFrame : ControlFrame {
 
 struct FrameProcessorPauseFrame : ControlFrame {
   PIPECAT_FRAME(FrameProcessorPauseFrame)
-  explicit FrameProcessorPauseFrame(FrameProcessor* processor = nullptr) : processor(processor) {}
-  FrameProcessor* processor;
+  explicit FrameProcessorPauseFrame(ProcessorRef processor = nullptr) : processor(std::move(processor)) {}
+  ProcessorRef processor;
 };
 
 struct LLMFullResponseStartFrame : ControlFrame {
@@ -949,7 +971,7 @@ struct ServiceUpdateSettingsFrame : ControlFrame {
   ServiceUpdateSettingsFrame() { interruptible = false; }
   explicit ServiceUpdateSettingsFrame(json::object settings) : settings(std::move(settings)) { interruptible = false; }
   json::object settings;
-  FrameProcessor* service = nullptr;  ///< Only this service applies it, if set.
+  ProcessorRef service;  ///< Only this service applies it, if set.
   bool reach_inactive_services = false;
 };
 struct LLMUpdateSettingsFrame : ServiceUpdateSettingsFrame {
@@ -1022,8 +1044,8 @@ struct ServiceSwitcherFrame : ControlFrame {
 };
 struct ManuallySwitchServiceFrame : ServiceSwitcherFrame {
   PIPECAT_FRAME(ManuallySwitchServiceFrame)
-  explicit ManuallySwitchServiceFrame(FrameProcessor* service = nullptr) : service(service) {}
-  FrameProcessor* service;
+  explicit ManuallySwitchServiceFrame(ProcessorRef service = nullptr) : service(std::move(service)) {}
+  ProcessorRef service;
 };
 
 }  // namespace pipecat

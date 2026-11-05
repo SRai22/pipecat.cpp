@@ -29,10 +29,19 @@ Awaitable<void> BaseObject::setup(TaskManager& task_manager) {
 }
 
 Awaitable<void> BaseObject::cleanup() {
-  // An event handler that calls cleanup() can't wait for itself; it is not
-  // tracked separately, so only wait while other handlers are running.
-  if (running_event_tasks_ > 0) logger::debug("{}: waiting on event handlers to finish...", name_);
-  while (running_event_tasks_ > 0) co_await event_tasks_done_.wait();
+  // A handler that calls cleanup() can't wait for itself (Python skips asyncio.current_task()). Each
+  // handler runs on a strand of its own, which is the executor of everything it awaits.
+  auto current = co_await asio::this_coro::executor;
+  auto tasks = event_tasks_;
+  auto others = [&] {
+    std::vector<std::string> events;
+    for (auto& [_, t] : tasks->running)
+      if (t.strand != current) events.push_back(t.event);
+    return events;
+  };
+  if (auto waiting = others(); !waiting.empty())
+    logger::debug("{}: waiting on event handlers to finish {}...", name_, waiting.size());
+  while (!others().empty()) co_await tasks->changed.wait();
 }
 
 Task BaseObject::create_task(Awaitable<void> coro, const std::string& name) {
@@ -68,18 +77,25 @@ void BaseObject::handle_event_exception(const std::string& event, const std::exc
 }
 
 void BaseObject::spawn_event_task(Executor ex, const std::string& event, Awaitable<void> coro) {
-  ++running_event_tasks_;
-  auto run = [](BaseObject* self, std::string event, Awaitable<void> coro) -> Awaitable<void> {
+  auto tasks = event_tasks_;
+  auto id = ++tasks->next_id;
+  Executor strand = asio::make_strand(ex);
+  tasks->running.emplace(id, EventTasks::Running{event, strand});
+  // Takes no `this`: the object may be gone by the time the handler finishes.
+  auto run = [](std::shared_ptr<EventTasks> tasks, uint64_t id, std::string owner, std::string event,
+                Awaitable<void> coro) -> Awaitable<void> {
     std::exception_ptr error;
     try {
       co_await std::move(coro);
     } catch (...) {
       error = std::current_exception();
     }
-    if (error && !is_cancellation(error)) self->handle_event_exception(event, error);
-    if (--self->running_event_tasks_ == 0) self->event_tasks_done_.notify_all();
+    if (error && !is_cancellation(error))
+      logger::error("{}: uncaught exception in event handler '{}': {}", owner, event, exception_message(error));
+    tasks->running.erase(id);
+    tasks->changed.notify_all();
   };
-  asio::co_spawn(ex, run(this, event, std::move(coro)), asio::detached);
+  asio::co_spawn(strand, run(tasks, id, name_, event, std::move(coro)), asio::detached);
 }
 
 }  // namespace pipecat

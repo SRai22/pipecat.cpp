@@ -414,8 +414,8 @@ Awaitable<void> PipelineWorker::source_push_frame(FramePtr frame, FrameDirection
     if (error->fatal) {
       logger::error("A fatal error occurred: {}", error->to_string());
       co_await internal_cancel("fatal error: " + error->error);
-    } else if (error->processor && !error->processor->is_usable()) {
-      co_await handle_unusable_processor(error->processor);
+    } else if (auto processor = error->processor.lock(); processor && !processor->is_usable()) {
+      co_await handle_unusable_processor(processor.get());
     } else {
       logger::warning("{}: Something went wrong: {}", name(), error->to_string());
     }

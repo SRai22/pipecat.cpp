@@ -105,11 +105,14 @@ Awaitable<std::shared_ptr<Session>> run_session(Script script) {
   options.idle_timeout_secs = std::nullopt;
   auto worker = std::make_shared<PipelineWorker>(pipeline, std::move(options));
 
-  session->transport->add_event_handler("on_client_connected", [session]() { ++session->connects; });
-  session->transport->add_event_handler("on_client_disconnected", [session]() { ++session->disconnects; });
-  worker->add_event_handler("on_pipeline_started", [session, worker, script](FramePtr) -> Awaitable<void> {
-    co_await script(*session);
-    co_await worker->queue_frame(std::make_shared<EndFrame>());
+  // Raw pointers: a handler holding a shared_ptr to its own owner would be a reference cycle.
+  auto* s = session.get();
+  auto* w = worker.get();
+  session->transport->add_event_handler("on_client_connected", [s]() { ++s->connects; });
+  session->transport->add_event_handler("on_client_disconnected", [s]() { ++s->disconnects; });
+  worker->add_event_handler("on_pipeline_started", [s, w, script](FramePtr) -> Awaitable<void> {
+    co_await script(*s);
+    co_await w->queue_frame(std::make_shared<EndFrame>());
   });
 
   WorkerRunner runner(ex, {.handle_sigint = false});

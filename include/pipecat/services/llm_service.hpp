@@ -32,7 +32,7 @@ struct FunctionCallParams {
   LLMContextPtr context;
   PipelineWorker* pipeline_worker = nullptr;
   /// Report the result. Call it once (or, for async calls, with is_final=false
-  /// for intermediate results first).
+  /// for intermediate results first). Calls after the service is cleaned up are ignored.
   FunctionCallResultCallback result_callback;
 };
 
@@ -184,6 +184,9 @@ class LLMService : public AIService {
   Task sequential_runner_task_;
   Task context_task_;
   Task summary_task_;
+  /// Result callbacks hold a weak reference: once cleanup() or the destructor drops it, a callback a
+  /// handler kept does nothing instead of touching a stopped or destroyed service.
+  std::shared_ptr<char> callbacks_alive_ = std::make_shared<char>();
 };
 
 }  // namespace pipecat

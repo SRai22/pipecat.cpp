@@ -264,13 +264,13 @@ Awaitable<void> FrameProcessor::process_frame(FramePtr frame, FrameDirection dir
     cancelling_ = true;
     co_await cancel_process_task();
   } else if (auto* p = frame_cast<FrameProcessorPauseFrame>(frame)) {
-    if (p->processor && p->processor->name() == name()) co_await pause_processing_frames();
+    if (p->processor && p->processor.name() == name()) co_await pause_processing_frames();
   } else if (auto* pu = frame_cast<FrameProcessorPauseUrgentFrame>(frame)) {
-    if (pu->processor && pu->processor->name() == name()) co_await pause_processing_frames();
+    if (pu->processor && pu->processor.name() == name()) co_await pause_processing_frames();
   } else if (auto* r = frame_cast<FrameProcessorResumeFrame>(frame)) {
-    if (r->processor && r->processor->name() == name()) co_await resume_processing_frames();
+    if (r->processor && r->processor.name() == name()) co_await resume_processing_frames();
   } else if (auto* ru = frame_cast<FrameProcessorResumeUrgentFrame>(frame)) {
-    if (ru->processor && ru->processor->name() == name()) co_await resume_processing_frames();
+    if (ru->processor && ru->processor.name() == name()) co_await resume_processing_frames();
   }
 }
 
@@ -296,7 +296,7 @@ Awaitable<void> FrameProcessor::push_error_frame(std::shared_ptr<ErrorFrame> err
   if (force_treat_as_permanent || is_permanent(*error->category)) co_await set_usable(false);
 
   co_await call_event_handler("on_error", error);
-  logger::error("{} error: {}", error->processor->name(), error->error);
+  logger::error("{} error: {}", error->processor.name(), error->error);
   co_await push_frame(error, FrameDirection::Upstream);
 }
 

@@ -39,6 +39,10 @@ struct ElevenLabsTTSOptions {
   /// Open the WebSocket when the pipeline starts (the default). When false the connection is made by
   /// the first text to speak, so an idle service holds no connection to ElevenLabs.
   bool connect_on_start = true;
+  /// Push one TTSTextFrame per word, placed in the audio where the word starts (from the `alignment`
+  /// ElevenLabs sends with each audio chunk), instead of one per sentence. As Python's ElevenLabs
+  /// service, which is a word-timestamp TTS service.
+  bool word_timestamps = true;
   TTSServiceOptions tts;
 };
 
@@ -77,6 +81,9 @@ class ElevenLabsTTSService : public TTSService {
   Awaitable<void> close_open_contexts();
   Awaitable<void> on_message(WebsocketMessage msg);
   Awaitable<void> keepalive_handler();
+  Awaitable<void> append_aligned_audio(const std::string& context_id, std::string pcm,
+                                       const boost::json::object* alignment);
+  Awaitable<void> push_word(const std::string& context_id, std::string word);
 
   ElevenLabsTTSOptions eleven_;
   std::unique_ptr<WebsocketConnection> ws_;
@@ -87,6 +94,8 @@ class ElevenLabsTTSService : public TTSService {
   std::map<std::string, int> pending_final_;
   /// Closed contexts whose turn has ended: the `isFinal` still on its way is the one that ends them.
   std::set<std::string> finish_on_final_;
+  /// Per context, the word whose characters have started arriving but not ended yet.
+  std::map<std::string, std::string> partial_word_;
   Task keepalive_task_;
 };
 

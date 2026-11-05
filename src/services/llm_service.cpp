@@ -210,6 +210,7 @@ Awaitable<void> LLMService::push_llm_text(const std::string& text) {
 }
 
 Awaitable<void> LLMService::cleanup() {
+  callbacks_alive_ = std::make_shared<char>();
   co_await AIService::cleanup();
   for (auto& [_, entry] : std::map(function_call_tasks_)) co_await cancel_task(entry.first);
   function_call_tasks_.clear();
@@ -298,9 +299,14 @@ Awaitable<void> LLMService::run_function_call(std::shared_ptr<RunnerItem> runner
   auto state = std::make_shared<CallState>();
   auto timeout_secs = runner->item.timeout_secs ? runner->item.timeout_secs : options_.function_call_timeout_secs;
 
-  FunctionCallResultCallback result_callback = [this, runner, state](
+  FunctionCallResultCallback result_callback = [this, alive = std::weak_ptr<char>(callbacks_alive_), runner, state](
                                                    json::value result,
                                                    std::optional<FunctionCallResultProperties> properties) -> Awaitable<void> {
+    if (alive.expired()) {
+      logger::warning("Ignoring result for function call [{}:{}]: the LLM service has been cleaned up",
+                      runner->call.function_name, runner->call.tool_call_id);
+      co_return;
+    }
     bool is_final = properties ? properties->is_final : true;
     if (!is_final && runner->item.cancel_on_interruption) {
       logger::warning("{} result_callback called with is_final=false on sync function call [{}:{}]", name(),

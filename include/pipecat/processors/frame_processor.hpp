@@ -70,7 +70,7 @@ struct FrameProcessorOptions {
 /// - on_before_push_frame(FramePtr), on_after_push_frame(FramePtr) (sync)
 /// - on_error(std::shared_ptr<ErrorFrame>) (sync)
 /// - on_usable_changed(bool)
-class FrameProcessor : public BaseObject {
+class FrameProcessor : public BaseObject, public std::enable_shared_from_this<FrameProcessor> {
  public:
   using Options = FrameProcessorOptions;
   using BaseObject::setup;
