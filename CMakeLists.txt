@@ -47,6 +47,10 @@ generate_export_header(pipecat EXPORT_MACRO_NAME PIPECAT_API
 # PIC so the static library can be linked into a consumer's shared object; the postfix lets Debug and
 # Release (different MSVC runtimes) install side by side.
 set_target_properties(pipecat PROPERTIES EXPORT_NAME pipecat POSITION_INDEPENDENT_CODE ON DEBUG_POSTFIX d)
+# An installed shared library finds the ONNX Runtime copy installed beside it.
+if(PIPECAT_BUILD_SHARED)
+  set_target_properties(pipecat PROPERTIES INSTALL_RPATH "$<IF:$<PLATFORM_ID:Darwin>,@loader_path,$ORIGIN>")
+endif()
 
 # What a consumer needs, resolved by pipecatConfig.cmake (find_dependency) after install; pipecat_deps
 # serves the build tree.
