@@ -238,7 +238,7 @@ BOOST_AUTO_TEST_CASE(an_error_frame_outlives_its_processor) {
     error->processor = processor.get();
     name = processor->name();
     BOOST_TEST((error->processor.lock() == processor));
-    BOOST_TEST(error->processor == processor.get());
+    BOOST_TEST((error->processor == processor.get()));
   }
   BOOST_TEST(!error->processor.lock());
   BOOST_TEST(error->processor.name() == name);  // still there for the log line
@@ -251,7 +251,7 @@ BOOST_AUTO_TEST_CASE(an_unset_reference_matches_only_null) {
   ProcessorRef ref;
   auto processor = std::make_shared<UpperProcessor>();
   BOOST_TEST(!ref);
-  BOOST_TEST(ref == nullptr);
+  BOOST_TEST((ref == nullptr));
   BOOST_TEST(!(ref == processor.get()));
 }
 

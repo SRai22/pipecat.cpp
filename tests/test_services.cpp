@@ -95,32 +95,39 @@ class SilentSTT : public STTService {
   Awaitable<void> run_stt(const std::string&) override { co_return; }
 };
 
-int ttfb_reports(const RunTestResult& result) {
-  int n = 0;
+std::vector<double> ttfb_reports(const RunTestResult& result) {
+  std::vector<double> values;
   for (auto& f : result.down)
     if (auto* m = frame_cast<MetricsFrame>(f))
       for (auto& d : m->data)
-        if (auto* t = dynamic_cast<TTFBMetricsData*>(d.get()); t && t->value > 0) ++n;
-  return n;
+        if (auto* t = dynamic_cast<TTFBMetricsData*>(d.get()); t && t->value > 0) values.push_back(t->value);
+  return values;
 }
 
-int run_ttfb(bool interrupt) {
+std::vector<double> run_ttfb(std::vector<FramePtr> frames) {
   PipelineParams params;
   params.enable_metrics = true;
-  std::vector<FramePtr> frames{std::make_shared<VADUserStartedSpeakingFrame>(0.2),
-                               std::make_shared<VADUserStoppedSpeakingFrame>(0.2)};
-  if (interrupt) frames.push_back(std::make_shared<InterruptionFrame>());
-  frames.push_back(std::make_shared<SleepFrame>(0.3));  // past the 0.1 s p99 timer: checks nothing happens
+  frames.push_back(std::make_shared<SleepFrame>(0.3));  // past the 0.1 s p99 timer
   auto result = run_sync(run_test(std::make_shared<SilentSTT>(0.1), {.frames_to_send = frames, .pipeline_params = params}));
   return ttfb_reports(result);
 }
+
+FramePtr vad_stopped() { return std::make_shared<VADUserStoppedSpeakingFrame>(0.2); }
 
 }  // namespace
 
 BOOST_AUTO_TEST_SUITE(stt_ttfb)
 
-BOOST_AUTO_TEST_CASE(the_p99_timer_ends_a_measurement_with_no_final_transcript) { BOOST_TEST(run_ttfb(false) == 1); }
+BOOST_AUTO_TEST_CASE(the_p99_timer_ends_a_measurement_with_no_final_transcript) {
+  BOOST_TEST(run_ttfb({vad_stopped()}).size() == 1);
+}
 
-BOOST_AUTO_TEST_CASE(an_interruption_drops_the_measurement_in_flight) { BOOST_TEST(run_ttfb(true) == 0); }
+// The timer armed before an interruption must not end the next utterance's measurement early.
+BOOST_AUTO_TEST_CASE(an_interruption_cancels_the_timer_so_the_next_utterance_gets_a_full_window) {
+  auto values = run_ttfb({vad_stopped(), std::make_shared<InterruptionFrame>(), std::make_shared<SleepFrame>(0.06),
+                          vad_stopped()});
+  BOOST_REQUIRE(!values.empty());
+  BOOST_TEST(values.back() >= 0.09);
+}
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -26,6 +26,7 @@ class MockStreamingTTSService : public TTSService {
  public:
   MockStreamingTTSService() : TTSService(json::object{}, {}, "MockStreamingTTSService") {}
   std::vector<std::string> interrupted;
+  double audio_delay = 0.05;
 
   Awaitable<void> run_tts(const std::string& text, const std::string& context_id) override {
     create_task(deliver(context_id), "deliver");
@@ -42,7 +43,7 @@ class MockStreamingTTSService : public TTSService {
 
  private:
   Awaitable<void> deliver(std::string id) {
-    co_await sleep(Seconds(0.05));
+    co_await sleep(Seconds(audio_delay));
     co_await append_audio(id, std::string(320, '\0'));
   }
   Awaitable<void> finish(std::string id) {
@@ -100,9 +101,10 @@ BOOST_AUTO_TEST_CASE(streaming_audio_keeps_order) {
 
 BOOST_AUTO_TEST_CASE(interruption_cancels_contexts) {
   auto tts = std::make_shared<MockStreamingTTSService>();
+  tts->audio_delay = 0.3;  // wide margin: the interruption must come first even on a loaded machine
   std::vector<FramePtr> frames{std::make_shared<LLMFullResponseStartFrame>(), std::make_shared<LLMTextFrame>("One. "),
                                std::make_shared<LLMTextFrame>("Two"), std::make_shared<SleepFrame>(0.01),
-                               std::make_shared<InterruptionFrame>(), std::make_shared<SleepFrame>(0.2)};
+                               std::make_shared<InterruptionFrame>(), std::make_shared<SleepFrame>(0.5)};
   auto result = run_sync(run_test(tts, {.frames_to_send = frames}));
   BOOST_TEST(tts->interrupted.size() == 1u);
   for (auto& f : result.down) BOOST_TEST(!is<TTSAudioRawFrame>(f));
