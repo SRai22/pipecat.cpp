@@ -12,7 +12,9 @@
 #include "pipecat/expressive/formatter.hpp"
 #include "pipecat/services/ai_service.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Splits streamed text into sentences.
 class SimpleTextAggregator {

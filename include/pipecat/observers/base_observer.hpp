@@ -6,7 +6,9 @@
 #include "pipecat/frames/frames.hpp"
 #include "pipecat/utils/base_object.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 class FrameProcessor;
 enum class FrameDirection { Downstream = 1, Upstream = 2 };

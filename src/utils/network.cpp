@@ -20,7 +20,7 @@
 #include "pipecat/utils/errors.hpp"
 #include "pipecat/utils/logger.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace beast = boost::beast;
 namespace http = beast::http;

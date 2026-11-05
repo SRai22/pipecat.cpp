@@ -7,7 +7,9 @@
 #include "pipecat/expressive/expression.hpp"
 #include "pipecat/expressive/policy.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Builds the instruction for an LLM in an expressive conversation: the tags the TTS service
 /// can perform, by their universal names, and the developer's guidance on how to answer.

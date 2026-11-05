@@ -6,7 +6,7 @@
 #include <mutex>
 #include <unordered_map>
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 uint64_t obj_id() {
   static std::atomic<uint64_t> next{0};

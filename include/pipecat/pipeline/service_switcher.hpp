@@ -9,7 +9,9 @@
 #include "pipecat/pipeline/parallel_pipeline.hpp"
 #include "pipecat/utils/base_object.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Decides which service of a `ServiceSwitcher` is active.
 ///

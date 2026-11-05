@@ -16,6 +16,10 @@ if(WIN32 AND PIPECAT_THIRDPARTY_DIR)
     message(FATAL_ERROR "Boost not found under PIPECAT_THIRDPARTY_DIR=${PIPECAT_THIRDPARTY_DIR}")
   endif()
 
+  file(STRINGS "${PIPECAT_THIRDPARTY_DIR}/Boost/boost/version.hpp" _boost_version_line
+    REGEX "^#define BOOST_VERSION [0-9]+")
+  string(REGEX MATCH "[0-9]+$" PIPECAT_BOOST_VERSION "${_boost_version_line}")
+
   # Boost is used header-only (Asio, Beast, JSON and URL via their src.hpp).
   target_include_directories(pipecat_deps SYSTEM INTERFACE "${PIPECAT_THIRDPARTY_DIR}/Boost")
   target_compile_definitions(pipecat_deps INTERFACE BOOST_ALL_NO_LIB)
@@ -40,6 +44,8 @@ else()
   find_package(Boost 1.83 REQUIRED)
   find_package(OpenSSL REQUIRED)
   find_package(Threads REQUIRED)
+  math(EXPR PIPECAT_BOOST_VERSION
+    "${Boost_VERSION_MAJOR} * 100000 + ${Boost_VERSION_MINOR} * 100 + ${Boost_VERSION_PATCH}")
   target_link_libraries(pipecat_deps INTERFACE Boost::headers OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
   target_compile_definitions(pipecat_deps INTERFACE BOOST_ALL_NO_LIB)
   if(WIN32)

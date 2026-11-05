@@ -8,7 +8,9 @@
 #include "pipecat/audio/resamplers/resampler.hpp"
 #include "pipecat/serializers/base_serializer.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 struct TwilioFrameSerializerOptions {
   std::string stream_sid;

@@ -6,7 +6,9 @@
 
 #include "pipecat/services/tts_service.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 inline constexpr int OPENAI_TTS_SAMPLE_RATE = 24000;
 

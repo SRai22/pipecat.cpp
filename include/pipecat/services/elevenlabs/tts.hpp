@@ -9,7 +9,9 @@
 #include "pipecat/services/tts_service.hpp"
 #include "pipecat/services/websocket_service.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Models that accept a `language_code` in the connection URL.
 bool elevenlabs_model_supports_language(const std::string& model);

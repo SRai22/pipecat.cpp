@@ -10,7 +10,9 @@
 #include "pipecat/services/websocket_service.hpp"
 #include "pipecat/utils/network.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 inline constexpr double ELEVENLABS_REALTIME_TTFS_P99 = 0.3;
 /// Seconds from the end of speech to the final transcript, 99th percentile, for the HTTP service.

@@ -8,7 +8,9 @@
 #include "pipecat/bus/messages.hpp"
 #include "pipecat/utils/base_object.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Receives messages from a WorkerBus.
 class BusSubscriber {

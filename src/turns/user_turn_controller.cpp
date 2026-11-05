@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 UserTurnController::UserTurnController(UserTurnStrategies strategies, double user_turn_stop_timeout)
     : BaseObject(default_object_name("UserTurnController")),

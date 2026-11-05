@@ -2,7 +2,7 @@
 
 #include "pipecat/utils/logger.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 bool is_cancellation(const std::exception_ptr& e) {
   if (!e) return false;

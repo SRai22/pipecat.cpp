@@ -4,7 +4,7 @@
 #include <cctype>
 #include <sstream>
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 Awaitable<void> BaseUserTurnStrategy::setup(const FrameProcessorSetup& setup) {
   co_await BaseObject::setup(*setup.task_manager);

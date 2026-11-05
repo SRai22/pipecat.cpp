@@ -5,7 +5,7 @@
 
 #include "pipecat/processors/filters/function_filter.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 //
 // Strategies

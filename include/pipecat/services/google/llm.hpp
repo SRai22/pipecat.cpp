@@ -8,7 +8,9 @@
 #include "pipecat/adapters/llm/base_llm_adapter.hpp"
 #include "pipecat/services/llm_service.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Converts the universal (OpenAI-format) context to Gemini `contents`:
 /// system messages become the system instruction, assistant tool calls become

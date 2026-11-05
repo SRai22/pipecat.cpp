@@ -1,6 +1,6 @@
 #include "pipecat/processors/filters/function_filter.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 FunctionFilter::FunctionFilter(Filter filter, std::optional<FrameDirection> direction, bool filter_system_frames,
                                Options options)

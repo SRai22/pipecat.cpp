@@ -6,7 +6,9 @@
 
 #include "pipecat/processors/frame_processor.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Lets a frame through when a function says so.
 ///

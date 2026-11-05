@@ -21,7 +21,9 @@
 #include <utility>
 #include <vector>
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Returns to the voice's baseline. Part of the protocol, so a delivery whatever a service declares.
 inline constexpr const char* NEUTRAL_DELIVERY = "neutral";

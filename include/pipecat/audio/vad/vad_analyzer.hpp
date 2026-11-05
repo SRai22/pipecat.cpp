@@ -9,7 +9,9 @@
 #include "pipecat/audio/vad/vad_params.hpp"
 #include "pipecat/utils/asyncio.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 enum class VADState { Quiet = 1, Starting = 2, Speaking = 3, Stopping = 4 };
 

@@ -5,7 +5,7 @@
 
 #include "pipecat/utils/logger.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 VADAnalyzer::VADAnalyzer(std::optional<int> sample_rate, VADParams params)
     : init_sample_rate_(sample_rate), params_(params) {}

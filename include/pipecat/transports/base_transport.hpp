@@ -8,7 +8,9 @@
 #include "pipecat/audio/resamplers/resampler.hpp"
 #include "pipecat/processors/frame_processor.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Filters audio (noise suppression...). Implementations process 16-bit PCM.
 class BaseAudioFilter {

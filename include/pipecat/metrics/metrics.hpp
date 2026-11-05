@@ -8,7 +8,9 @@
 
 #include <boost/json.hpp>
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 struct MetricsData {
   std::string processor;

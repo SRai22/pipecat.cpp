@@ -48,12 +48,23 @@ cmake --install build --config Release --prefix <prefix>
 ```
 
 ```cmake
-find_package(pipecat CONFIG REQUIRED)   # needs Boost >= 1.83 and OpenSSL discoverable
+find_package(pipecat CONFIG REQUIRED)   # needs the exact Boost version pipecat was built with, and OpenSSL
 target_link_libraries(app PRIVATE pipecat::pipecat)
 ```
 
 The library is static by default. `-DPIPECAT_BUILD_SHARED=ON` builds a shared one, but there is **no ABI
 promise before 1.0**: build the consumer with the same compiler, standard library and Boost version.
+Mismatches fail at build time rather than at runtime:
+
+- `pipecat/version.hpp` (generated) asserts that the consumer compiles with the Boost version pipecat was
+  built with, and `pipecatConfig.cmake` asks for that version exactly.
+- Every symbol lives in the inline namespace `pipecat::v<major>_<minor>_boost<BOOST_VERSION>`, so objects
+  compiled against another pipecat minor version or Boost version fail to link.
+- Debug libraries carry a `d` postfix; install Debug and Release into the same prefix to get both.
+- A package built with `PIPECAT_THIRDPARTY_DIR` ships that tree's OpenSSL and zlib libraries; set
+  `PIPECAT_BOOST_INCLUDE_DIR` in the consumer if its Boost headers are not at the build machine's path.
+
+`tests/package_consumer` builds `hello_pipeline` against an installed package (CI runs it).
 
 Model files (`silero_vad.onnx`, `smart-turn-v3.2-cpu.onnx`) are found, in order, in `$PIPECAT_DATA_DIR`,
 `<exe dir>/../share/pipecat`, `<exe dir>/data`, then the source tree's `data/`. Pass

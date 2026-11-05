@@ -7,7 +7,9 @@
 
 #include "pipecat/expressive/expression.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Formats expression for one TTS service, the way an LLM adapter formats a context. The base
 /// performs nothing, so a service without one speaks only the words.

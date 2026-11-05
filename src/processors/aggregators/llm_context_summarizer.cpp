@@ -4,7 +4,7 @@
 
 #include "pipecat/services/llm_service.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace json = boost::json;
 

@@ -7,7 +7,9 @@
 
 #include "pipecat/audio/vad/vad_analyzer.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Voice activity detection with the Silero VAD v5 model (8kHz or 16kHz).
 ///

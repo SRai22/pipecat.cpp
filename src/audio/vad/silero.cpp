@@ -13,7 +13,7 @@
 #include <onnxruntime_cxx_api.h>
 #endif
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace {
 // The model state is reset every couple of seconds of quiet audio, which

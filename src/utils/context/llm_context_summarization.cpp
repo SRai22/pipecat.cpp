@@ -7,7 +7,7 @@
 #include "pipecat/processors/aggregators/llm_context.hpp"
 #include "pipecat/utils/logger.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace json = boost::json;
 

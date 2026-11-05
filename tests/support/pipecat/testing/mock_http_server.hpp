@@ -9,7 +9,9 @@
 #include "pipecat/utils/asyncio.hpp"
 #include "pipecat/utils/network.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 struct MockHttpRequest {
   std::string method;

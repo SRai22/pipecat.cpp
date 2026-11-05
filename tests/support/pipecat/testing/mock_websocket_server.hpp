@@ -9,7 +9,9 @@
 #include "pipecat/utils/asyncio.hpp"
 #include "pipecat/utils/network.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// One accepted connection: what the client asked for and what it sent.
 struct MockWebsocketConnection {

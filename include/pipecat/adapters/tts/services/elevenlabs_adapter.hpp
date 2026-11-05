@@ -3,7 +3,9 @@
 
 #include "pipecat/adapters/tts/base_expression_adapter.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Formats expression tags as audio tags, such as `[excited]` or `[laughs]`, written in free text:
 /// the terms listed are the ones in ElevenLabs' prompting guide, and others described in a few

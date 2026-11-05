@@ -4,7 +4,7 @@
 #include <format>
 #include <functional>
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace {
 

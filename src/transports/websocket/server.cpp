@@ -6,7 +6,7 @@
 #include "pipecat/clocks/clocks.hpp"
 #include "pipecat/transports/websocket/connection.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace beast = boost::beast;
 namespace websocket = beast::websocket;

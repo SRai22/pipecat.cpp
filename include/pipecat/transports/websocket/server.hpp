@@ -10,7 +10,9 @@
 #include "pipecat/transports/base_output.hpp"
 #include "pipecat/utils/network.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 struct WebsocketServerParams : TransportParams {
   /// Converts frames to and from the wire. Required to exchange audio.

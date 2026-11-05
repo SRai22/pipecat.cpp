@@ -10,7 +10,7 @@
 #include <dlfcn.h>
 #endif
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace {
 namespace fs = std::filesystem;

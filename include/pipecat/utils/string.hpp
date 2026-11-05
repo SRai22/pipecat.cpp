@@ -6,7 +6,9 @@
 #include <string_view>
 #include <vector>
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// A piece of text to join, and whether it already carries its own spacing
 /// (LLM tokens do; STT transcripts usually don't).

@@ -6,7 +6,9 @@
 
 #include "pipecat/transports/base_transport.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Silence after which the bot is considered to have stopped speaking.
 inline constexpr double BOT_VAD_STOP_SECS = 0.35;

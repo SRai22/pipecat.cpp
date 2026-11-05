@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cctype>
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace {
 

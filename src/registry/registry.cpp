@@ -2,7 +2,7 @@
 
 #include "pipecat/utils/logger.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 std::vector<std::string> WorkerRegistry::local_workers() const {
   std::vector<std::string> out;

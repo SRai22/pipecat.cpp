@@ -2,7 +2,7 @@
 
 #include "pipecat/clocks/clocks.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace {
 double monotonic_secs() { return monotonic_ns() / 1e9; }

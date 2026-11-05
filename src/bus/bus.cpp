@@ -1,6 +1,6 @@
 #include "pipecat/bus/bus.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 const char* to_string(JobStatus status) {
   switch (status) {

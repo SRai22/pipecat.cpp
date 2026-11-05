@@ -9,7 +9,9 @@
 
 #include "pipecat/observers/base_observer.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Proxies observer callbacks through a queue per observer, so a slow
 /// observer never holds the pipeline up.

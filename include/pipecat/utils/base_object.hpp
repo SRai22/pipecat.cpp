@@ -14,7 +14,9 @@
 #include "pipecat/utils/asyncio.hpp"
 #include "pipecat/utils/logger.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// "<cls>#<n>", n counting the objects named after `cls`.
 std::string default_object_name(const char* cls);

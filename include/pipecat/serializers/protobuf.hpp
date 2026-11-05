@@ -3,7 +3,9 @@
 
 #include "pipecat/serializers/base_serializer.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Serializes TextFrame, OutputAudioRawFrame, TranscriptionFrame,
 /// InterruptionFrame and transport messages (as JSON MessageFrames), and

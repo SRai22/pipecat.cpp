@@ -1,6 +1,6 @@
 #include "pipecat/pipeline/worker_observer.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace {
 constexpr size_t MAX_TRACKED_FRAMES = 10000;

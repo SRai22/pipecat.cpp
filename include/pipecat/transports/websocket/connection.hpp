@@ -9,7 +9,9 @@
 
 #include "pipecat/transports/websocket/server.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// A RIFF/WAV header for 16-bit PCM of `data_size` bytes.
 std::string wav_header(size_t data_size, int sample_rate, int channels);

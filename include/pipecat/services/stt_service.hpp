@@ -7,7 +7,9 @@
 #include "pipecat/services/ai_service.hpp"
 #include "pipecat/turns/user_turn_strategies.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 struct STTServiceOptions {
   std::optional<std::string> name;

@@ -12,7 +12,9 @@
 
 #include "pipecat/utils/asyncio.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 struct FunctionCallParams;
 using FunctionCallHandler = std::function<Awaitable<void>(FunctionCallParams&)>;

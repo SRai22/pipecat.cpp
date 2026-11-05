@@ -18,7 +18,7 @@
 #include <onnxruntime_cxx_api.h>
 #endif
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace {
 double now_secs() { return monotonic_ns() / 1e9; }

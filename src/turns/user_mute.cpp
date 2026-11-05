@@ -1,6 +1,6 @@
 #include "pipecat/turns/user_mute.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 Awaitable<bool> AlwaysUserMuteStrategy::process_frame(FramePtr frame) {
   if (is<BotStartedSpeakingFrame>(frame)) {

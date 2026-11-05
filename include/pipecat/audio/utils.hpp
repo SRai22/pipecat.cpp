@@ -6,7 +6,9 @@
 #include <string_view>
 #include <vector>
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Integrated loudness (ITU-R BS.1770) of 16-bit mono PCM in LUFS; -inf for silence.
 double integrated_loudness(std::string_view pcm, int sample_rate);

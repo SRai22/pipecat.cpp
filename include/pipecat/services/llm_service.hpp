@@ -14,7 +14,9 @@
 #include "pipecat/turns/speculation_gate.hpp"
 #include "pipecat/utils/network.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 class LLMService;
 

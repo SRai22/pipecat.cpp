@@ -5,7 +5,7 @@
 #include <cstdlib>
 #include <mutex>
 
-namespace pipecat::logger {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE::logger {
 
 namespace {
 

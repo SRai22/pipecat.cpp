@@ -3,7 +3,7 @@
 #include "pipecat/transports/websocket/connection.hpp"  // wav_header()
 #include "pipecat/utils/errors.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 void SegmentedSTTService::discard_segment() {
   audio_buffer_.clear();

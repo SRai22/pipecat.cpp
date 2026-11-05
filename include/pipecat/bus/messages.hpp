@@ -14,7 +14,9 @@
 #include "pipecat/frames/frames.hpp"
 #include "pipecat/observers/base_observer.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 class BaseWorker;
 

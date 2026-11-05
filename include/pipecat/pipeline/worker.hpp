@@ -14,7 +14,9 @@
 #include "pipecat/processors/frameworks/rtvi.hpp"
 #include "pipecat/workers/base_worker.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 inline constexpr double HEARTBEAT_SECS = 1.0;
 inline constexpr double HEARTBEAT_MONITOR_SECS = 10.0;

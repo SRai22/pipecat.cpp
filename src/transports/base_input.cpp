@@ -1,6 +1,6 @@
 #include "pipecat/transports/base_input.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 BaseInputTransport::BaseInputTransport(TransportParams params, Options options, const char* type_name)
     : FrameProcessor(std::move(options), type_name), params_(std::move(params)) {}

@@ -12,7 +12,9 @@
 #include "pipecat/registry/registry.hpp"
 #include "pipecat/workers/base_worker.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 struct WorkerRunnerOptions {
   std::optional<std::string> name;

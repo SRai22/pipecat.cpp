@@ -12,7 +12,9 @@
 #include "pipecat/observers/base_observer.hpp"
 #include "pipecat/processors/frame_processor.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace rtvi {
 inline constexpr const char* PROTOCOL_VERSION = "2.3.0";

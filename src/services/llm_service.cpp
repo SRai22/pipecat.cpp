@@ -7,7 +7,7 @@
 #include "pipecat/pipeline/worker.hpp"
 #include "pipecat/utils/string.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace json = boost::json;
 

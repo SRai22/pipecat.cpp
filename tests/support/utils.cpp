@@ -5,7 +5,7 @@
 
 #include "pipecat/workers/runner.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 QueuedFrameProcessor::QueuedFrameProcessor(std::vector<FramePtr>& received, FrameDirection direction,
                                            bool ignore_start)

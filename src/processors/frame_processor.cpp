@@ -2,7 +2,7 @@
 
 #include <stdexcept>
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 //
 // Queues

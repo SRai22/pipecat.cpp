@@ -15,7 +15,9 @@
 #include "pipecat/turns/user_turn_controller.hpp"
 #include "pipecat/utils/string.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 struct UserTurnStoppedMessage {
   std::optional<std::string> content;

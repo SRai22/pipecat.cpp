@@ -6,7 +6,7 @@
 
 #include <cctype>
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace beast = boost::beast;
 namespace http = beast::http;

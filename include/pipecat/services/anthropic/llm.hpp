@@ -8,7 +8,9 @@
 #include "pipecat/adapters/llm/base_llm_adapter.hpp"
 #include "pipecat/services/llm_service.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Converts the universal (OpenAI-format) context to the Messages API:
 /// system messages move to `system`, tool results become `tool_result`

@@ -6,7 +6,9 @@
 #include <stdexcept>
 #include <string>
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Why an operation failed, independent of the provider that failed it.
 enum class ErrorCategory {

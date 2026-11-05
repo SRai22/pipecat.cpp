@@ -7,7 +7,7 @@
 
 #include "pipecat/audio/utils.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace {
 

@@ -20,3 +20,11 @@ jobs:
         run: cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - name: Install
+        run: cmake --install build --prefix ${{ runner.temp }}/pipecat
+      - name: Build against the installed package
+        run: |
+          cmake -S tests/package_consumer -B build-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DCMAKE_PREFIX_PATH=${{ runner.temp }}/pipecat
+          cmake --build build-consumer
+          ./build-consumer/consumer

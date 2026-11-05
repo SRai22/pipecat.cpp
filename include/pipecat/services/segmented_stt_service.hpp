@@ -5,7 +5,9 @@
 
 #include "pipecat/services/stt_service.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Transcribes speech in segments delimited by VAD, instead of streaming every audio frame.
 ///

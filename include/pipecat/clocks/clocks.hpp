@@ -4,7 +4,9 @@
 #include <chrono>
 #include <cstdint>
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 class BaseClock {
  public:

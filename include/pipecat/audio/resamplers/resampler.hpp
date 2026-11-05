@@ -6,7 +6,9 @@
 #include <string_view>
 #include <vector>
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 class BaseAudioResampler {
  public:

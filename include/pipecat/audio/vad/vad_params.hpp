@@ -1,6 +1,8 @@
 #pragma once
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 inline constexpr float VAD_CONFIDENCE = 0.7f;
 inline constexpr float VAD_START_SECS = 0.2f;

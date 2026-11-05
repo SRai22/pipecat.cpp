@@ -8,7 +8,9 @@
 #include "pipecat/frames/frames.hpp"
 #include "pipecat/metrics/metrics.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 class FrameProcessorMetrics {
  public:

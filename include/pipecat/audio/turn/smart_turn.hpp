@@ -10,7 +10,9 @@
 #include "pipecat/metrics/metrics.hpp"
 #include "pipecat/utils/asyncio.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 enum class EndOfTurnState {
   Complete,    ///< The user finished their turn.

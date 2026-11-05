@@ -7,7 +7,7 @@
 
 #include "pipecat/frames/frames.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 std::string default_object_name(const char* cls) {
   static std::mutex mutex;

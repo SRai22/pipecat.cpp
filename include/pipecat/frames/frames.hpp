@@ -26,7 +26,9 @@
 #include "pipecat/utils/context/llm_context_summarization.hpp"
 #include "pipecat/utils/errors.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace json = boost::json;
 

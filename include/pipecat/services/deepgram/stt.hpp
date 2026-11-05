@@ -7,7 +7,9 @@
 #include "pipecat/services/stt_service.hpp"
 #include "pipecat/services/websocket_service.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 inline constexpr double DEEPGRAM_TTFS_P99 = 0.35;
 

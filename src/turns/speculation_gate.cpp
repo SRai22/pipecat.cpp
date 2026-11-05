@@ -4,7 +4,7 @@
 
 #include "pipecat/utils/logger.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace {
 void append(std::vector<GatedFrame>& out, std::vector<GatedFrame> more) {

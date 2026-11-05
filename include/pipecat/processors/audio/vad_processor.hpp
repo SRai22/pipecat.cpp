@@ -8,7 +8,9 @@
 #include "pipecat/audio/vad/vad_analyzer.hpp"
 #include "pipecat/processors/frame_processor.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 struct VADProcessorOptions {
   /// Minimum seconds between `UserSpeakingFrame` broadcasts while speech is detected.

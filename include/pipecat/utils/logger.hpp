@@ -5,7 +5,9 @@
 #include <string>
 #include <string_view>
 
-namespace pipecat::logger {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE::logger {
 
 enum class Level { Trace = 0, Debug, Info, Warning, Error, Off };
 

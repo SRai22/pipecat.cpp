@@ -11,7 +11,9 @@
 #include "pipecat/processors/frame_processor.hpp"
 #include "pipecat/utils/base_object.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 struct UserTurnStartedParams {
   bool enable_interruptions = true;

@@ -1,6 +1,6 @@
 #include "pipecat/pipeline/pipeline.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 Awaitable<void> BasePipeline::setup_processors(const std::vector<FrameProcessorPtr>& processors,
                                                const FrameProcessorSetup& setup) {

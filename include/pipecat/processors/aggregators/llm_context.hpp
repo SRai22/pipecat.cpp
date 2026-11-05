@@ -10,7 +10,9 @@
 
 #include "pipecat/adapters/llm/schemas/tools_schema.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// A context message is an OpenAI-style object ({"role", "content", ...}).
 /// A message specific to one LLM service is stored as

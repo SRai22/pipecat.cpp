@@ -5,7 +5,9 @@
 #include <string>
 #include <vector>
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Guidance presets for ExpressionPolicy::guidance. Each is a short paragraph on one aspect
 /// of delivery, written to combine with the others and with the developer's own lines.

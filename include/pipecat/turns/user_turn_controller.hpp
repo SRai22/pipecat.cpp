@@ -7,7 +7,9 @@
 
 #include "pipecat/turns/user_turn_strategies.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 struct UserTurnResumedParams {
   bool enable_interruptions = true;

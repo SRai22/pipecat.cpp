@@ -4,7 +4,7 @@
 
 #include "pipecat/utils/asyncio.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 bool is_permanent(ErrorCategory c) {
   return c == ErrorCategory::Authentication || c == ErrorCategory::Authorization ||

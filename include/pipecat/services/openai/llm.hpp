@@ -5,7 +5,9 @@
 
 #include "pipecat/services/llm_service.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 struct OpenAILLMOptions {
   std::string api_key;

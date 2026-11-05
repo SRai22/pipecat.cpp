@@ -11,7 +11,9 @@
 #include "pipecat/pipeline/worker.hpp"
 #include "pipecat/utils/asyncio.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Runs `coro` on a fresh io_context until it finishes, rethrowing its exception.
 template <typename T>

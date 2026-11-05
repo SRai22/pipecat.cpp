@@ -13,7 +13,9 @@
 
 #include "pipecat/utils/asyncio.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 struct Url {
   std::string scheme;  ///< http, https, ws or wss

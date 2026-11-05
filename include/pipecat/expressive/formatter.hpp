@@ -35,7 +35,9 @@
 
 #include "pipecat/adapters/tts/base_expression_adapter.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Words, in the delivery in effect where they were written.
 struct ExpressionText {

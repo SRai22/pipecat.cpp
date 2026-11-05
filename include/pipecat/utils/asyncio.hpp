@@ -24,7 +24,9 @@
 #include <variant>
 #include <vector>
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace asio = boost::asio;
 using error_code = boost::system::error_code;

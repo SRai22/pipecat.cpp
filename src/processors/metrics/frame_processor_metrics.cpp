@@ -7,7 +7,7 @@
 
 #include "pipecat/utils/logger.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace {
 constexpr double TTFA_MAX_BUFFER_SECONDS = 3.0;

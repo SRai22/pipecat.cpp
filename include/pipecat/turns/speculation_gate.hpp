@@ -9,7 +9,9 @@
 #include "pipecat/frames/frames.hpp"
 #include "pipecat/processors/frame_processor.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 using GatedFrame = std::pair<FramePtr, FrameDirection>;
 

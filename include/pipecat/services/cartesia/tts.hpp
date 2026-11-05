@@ -7,7 +7,9 @@
 #include "pipecat/services/tts_service.hpp"
 #include "pipecat/services/websocket_service.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 struct CartesiaTTSOptions {
   std::string api_key;

@@ -8,7 +8,7 @@
 #include "pipecat/adapters/tts/services/elevenlabs_adapter.hpp"
 #include "pipecat/utils/string.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace json = boost::json;
 

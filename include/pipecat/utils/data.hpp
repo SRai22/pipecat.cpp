@@ -4,7 +4,9 @@
 #include <string>
 #include <string_view>
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Path of a bundled data file such as "silero_vad.onnx". Looks, in order, in `$PIPECAT_DATA_DIR`,
 /// `<directory of the running module>/../share/pipecat` (an installed prefix), `<module directory>/data`,

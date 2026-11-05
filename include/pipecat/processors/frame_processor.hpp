@@ -14,7 +14,9 @@
 #include "pipecat/processors/metrics/frame_processor_metrics.hpp"
 #include "pipecat/utils/base_object.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 class PipelineWorker;
 class FrameProcessor;

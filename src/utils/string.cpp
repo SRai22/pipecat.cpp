@@ -6,7 +6,7 @@
 #include <chrono>
 #include <format>
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 std::string trim(std::string_view s) {
   size_t b = 0, e = s.size();

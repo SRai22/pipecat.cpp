@@ -6,7 +6,7 @@
 
 #include "pipecat/pipeline/worker.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace {
 

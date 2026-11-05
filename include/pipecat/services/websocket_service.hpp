@@ -8,7 +8,9 @@
 #include "pipecat/utils/base_object.hpp"
 #include "pipecat/utils/network.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Owns a service's WebSocket: connects, runs the receive loop, and
 /// reconnects with exponential backoff when the connection drops.

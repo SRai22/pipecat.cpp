@@ -9,7 +9,9 @@
 #include "pipecat/transports/base_input.hpp"
 #include "pipecat/transports/base_output.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 struct LocalAudioTransportParams : TransportParams {
   /// Index into the capture / playback devices `list_audio_devices()` returns;

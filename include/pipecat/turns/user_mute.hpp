@@ -7,7 +7,9 @@
 #include "pipecat/processors/frame_processor.hpp"
 #include "pipecat/utils/base_object.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Decides from the frames it sees whether user input is muted. Evaluated for
 /// every frame the user aggregator receives (except StartFrame, EndFrame and

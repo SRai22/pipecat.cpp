@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 const std::vector<std::string>& universal_deliveries() {
   static const std::vector<std::string> names{

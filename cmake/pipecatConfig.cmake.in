@@ -2,8 +2,53 @@
 
 include(CMakeFindDependencyMacro)
 find_dependency(Threads)
-find_dependency(Boost 1.83)
-find_dependency(OpenSSL)
+
+# pipecat's headers expose Boost types, so a consumer must compile with the exact Boost it was built with.
+set(_pipecat_boost_version "@PIPECAT_BOOST_VERSION_DOTTED@")
+
+if(@PIPECAT_PREBUILT_DEPS@)
+  set(PIPECAT_BOOST_INCLUDE_DIR "@PIPECAT_THIRDPARTY_DIR_NORMALIZED@/Boost" CACHE PATH
+    "Boost ${_pipecat_boost_version} headers (the folder containing boost/)")
+  set(_pipecat_boost_header "${PIPECAT_BOOST_INCLUDE_DIR}/boost/version.hpp")
+  if(EXISTS "${_pipecat_boost_header}")
+    file(STRINGS "${_pipecat_boost_header}" _pipecat_line REGEX "^#define BOOST_VERSION [0-9]+")
+    string(REGEX MATCH "[0-9]+$" _pipecat_found_boost "${_pipecat_line}")
+  endif()
+  if(NOT _pipecat_found_boost STREQUAL "@PIPECAT_BOOST_VERSION@")
+    set(pipecat_FOUND FALSE)
+    set(pipecat_NOT_FOUND_MESSAGE
+      "pipecat needs Boost ${_pipecat_boost_version} headers; set PIPECAT_BOOST_INCLUDE_DIR (now ${PIPECAT_BOOST_INCLUDE_DIR})")
+    return()
+  endif()
+  if(NOT TARGET pipecat_thirdparty_boost)
+    add_library(pipecat_thirdparty_boost INTERFACE IMPORTED)
+    set_target_properties(pipecat_thirdparty_boost PROPERTIES
+      INTERFACE_INCLUDE_DIRECTORIES "${PIPECAT_BOOST_INCLUDE_DIR}")
+  endif()
+  set(_pipecat_dep_dir "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/pipecat_thirdparty")
+  foreach(_pipecat_dep pipecat_openssl_ssl:@PIPECAT_pipecat_openssl_ssl_NAME@
+                       pipecat_openssl_crypto:@PIPECAT_pipecat_openssl_crypto_NAME@
+                       pipecat_zlib:@PIPECAT_pipecat_zlib_NAME@)
+    string(REPLACE ":" ";" _pipecat_dep "${_pipecat_dep}")
+    list(GET _pipecat_dep 0 _pipecat_target)
+    list(GET _pipecat_dep 1 _pipecat_file)
+    if(NOT TARGET ${_pipecat_target})
+      add_library(${_pipecat_target} STATIC IMPORTED)
+      set_target_properties(${_pipecat_target} PROPERTIES
+        IMPORTED_LOCATION "${_pipecat_dep_dir}/${_pipecat_file}"
+        INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@/pipecat_thirdparty")
+    endif()
+  endforeach()
+else()
+  find_dependency(Boost ${_pipecat_boost_version} EXACT)
+  # OpenSSL keeps its ABI within a major version; pipecat may use API up to the minor it was built with.
+  find_dependency(OpenSSL @PIPECAT_OPENSSL_MAJOR_MINOR@)
+  if(OPENSSL_VERSION VERSION_GREATER_EQUAL @PIPECAT_OPENSSL_NEXT_MAJOR@)
+    set(pipecat_FOUND FALSE)
+    set(pipecat_NOT_FOUND_MESSAGE "pipecat was built with OpenSSL @OPENSSL_VERSION@; found ${OPENSSL_VERSION}")
+    return()
+  endif()
+endif()
 
 if(@PIPECAT_WITH_ONNXRUNTIME@)
   if(NOT TARGET pipecat_onnxruntime)

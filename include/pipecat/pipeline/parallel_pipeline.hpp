@@ -8,7 +8,9 @@
 
 #include "pipecat/pipeline/pipeline.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Sends every frame into each branch and lets the branches' output out once.
 ///

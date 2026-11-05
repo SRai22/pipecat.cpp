@@ -4,7 +4,7 @@
 
 #include "pipecat/utils/errors.hpp"
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace {
 constexpr int MAX_RECONNECT_ATTEMPTS = 3;

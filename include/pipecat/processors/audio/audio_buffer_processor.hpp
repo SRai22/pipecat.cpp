@@ -7,7 +7,9 @@
 #include "pipecat/audio/resamplers/resampler.hpp"
 #include "pipecat/processors/frame_processor.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 struct AudioBufferProcessorOptions {
   /// Sample rate of the recorded audio. Unset uses the pipeline's output rate.

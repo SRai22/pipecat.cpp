@@ -11,7 +11,9 @@
 #include "pipecat/utils/base_object.hpp"
 #include "pipecat/utils/context/llm_context_summarization.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// Sent with `on_summary_applied`.
 struct SummaryAppliedEvent {

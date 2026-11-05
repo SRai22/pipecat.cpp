@@ -3,7 +3,9 @@
 
 #include "pipecat/transports/base_transport.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 inline constexpr double AUDIO_INPUT_TIMEOUT_SECS = 0.5;
 

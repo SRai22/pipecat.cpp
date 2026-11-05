@@ -8,7 +8,9 @@
 
 #include "pipecat/processors/aggregators/llm_context.hpp"
 
-namespace pipecat {
+#include "pipecat/version.hpp"
+
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 /// What a provider needs to run inference on a context.
 struct LLMInvocationParams {

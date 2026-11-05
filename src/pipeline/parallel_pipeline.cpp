@@ -2,7 +2,7 @@
 
 #include <stdexcept>
 
-namespace pipecat {
+namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 ParallelPipeline::ParallelPipeline(std::vector<std::vector<FrameProcessorPtr>> branches,
                                    std::optional<std::string> name)
