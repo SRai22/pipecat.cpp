@@ -25,4 +25,15 @@ cv::Mat image_view(const ImageRawFrame& frame);
 /// count must match `format` (see `image_view`); throws `std::invalid_argument` otherwise.
 void set_image(ImageRawFrame& frame, const cv::Mat& mat, const std::string& format);
 
+/// A frame for the pipeline from a Mat (copied; `format` as in `image_view`): the entry point for any
+/// source that produces Mats (`cv::VideoCapture`, a decoder, a renderer), whatever transport is in use.
+/// Set `append_to_context` for an image the LLM should see. Throws `std::invalid_argument` as `set_image`.
+std::shared_ptr<UserImageRawFrame> make_user_image(const cv::Mat& mat, const std::string& format,
+                                                   std::string user_id = {},
+                                                   std::optional<std::string> text = std::nullopt,
+                                                   std::optional<bool> append_to_context = std::nullopt);
+
+/// A frame for an output transport to show, from a Mat (copied).
+std::shared_ptr<OutputImageRawFrame> make_output_image(const cv::Mat& mat, const std::string& format);
+
 }  // namespace pipecat::inline PIPECAT_ABI_NAMESPACE

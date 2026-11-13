@@ -83,6 +83,23 @@ void set_image(ImageRawFrame& frame, const cv::Mat& mat, const std::string& form
   frame.format = format;
 }
 
+std::shared_ptr<UserImageRawFrame> make_user_image(const cv::Mat& mat, const std::string& format,
+                                                   std::string user_id, std::optional<std::string> text,
+                                                   std::optional<bool> append_to_context) {
+  auto frame = std::make_shared<UserImageRawFrame>();
+  set_image(*frame, mat, format);
+  frame->user_id = std::move(user_id);
+  frame->text = std::move(text);
+  frame->append_to_context = append_to_context;
+  return frame;
+}
+
+std::shared_ptr<OutputImageRawFrame> make_output_image(const cv::Mat& mat, const std::string& format) {
+  auto frame = std::make_shared<OutputImageRawFrame>();
+  set_image(*frame, mat, format);
+  return frame;
+}
+
 EncodedImage encode_image(const std::string& image, std::pair<int, int> size,
                           const std::optional<std::string>& format) {
   if (format && is_encoded_format(*format)) return keep_encoded(image, *format);

@@ -7,6 +7,7 @@ target_sources(pipecat PRIVATE
   logger.cpp
   network.cpp
   string.cpp
+  video_in_sampler.cpp
 )
 
 add_subdirectory(context)

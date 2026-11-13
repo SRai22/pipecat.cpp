@@ -24,6 +24,7 @@ add_executable(pipecat_tests
   test_tts.cpp
   test_turn_config.cpp
   test_turns.cpp
+  test_video.cpp
   test_vad_processor.cpp
 )
 target_link_libraries(pipecat_tests PRIVATE pipecat::pipecat pipecat_testing)

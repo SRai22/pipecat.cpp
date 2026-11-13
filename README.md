@@ -35,6 +35,8 @@ on Windows). It encodes raw user images as JPEG for the LLM context, resizes out
 `video_out_width` x `video_out_height`, and `pipecat/utils/image_cv.hpp` gives `cv::Mat` views of frames.
 Without it, only already-encoded images (`format` `image/jpeg`, ...) reach the context. An installed
 package does not link OpenCV for you: link it in the consuming project.
+`VideoCaptureProcessor` reads a webcam, file or image sequence and feeds the pipeline as `UserImageRawFrame`s,
+answering `UserImageRequestFrame`s, so a vision function call works without a video transport.
 
 Run the tests:
 
