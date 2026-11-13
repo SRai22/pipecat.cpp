@@ -12,3 +12,10 @@ endforeach()
 
 # Uses the mock servers and the loopback transport.
 target_link_libraries(example_live_checks PRIVATE pipecat_testing)
+
+# Needs OpenCV's HighGUI for the window.
+if(PIPECAT_WITH_OPENCV)
+  add_executable(example_video_capture ${CMAKE_CURRENT_SOURCE_DIR}/video_capture/main.cpp)
+  target_link_libraries(example_video_capture PRIVATE pipecat::pipecat opencv_highgui)
+  pipecat_copy_runtime_dlls(example_video_capture)
+endif()

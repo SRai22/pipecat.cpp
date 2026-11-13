@@ -108,7 +108,7 @@ if(PIPECAT_WITH_OPENCV)
     # The tree's OpenCVConfig.cmake needs an OpenCVModules.cmake it does not ship, so the three modules
     # are imported by hand, like OpenSSL above.
     set(_cv "${PIPECAT_THIRDPARTY_DIR}/OpenCV")
-    foreach(_m core imgproc imgcodecs videoio)
+    foreach(_m core imgproc imgcodecs videoio highgui)
       if(NOT EXISTS "${_cv}/Bin/VC17/x64/Release/opencv_${_m}4110.lib")
         message(FATAL_ERROR "opencv_${_m}4110.lib not found under ${_cv}/Bin/VC17/x64/Release")
       endif()
@@ -124,8 +124,9 @@ if(PIPECAT_WITH_OPENCV)
         INTERFACE_INCLUDE_DIRECTORIES "${_cv}/include")
     endforeach()
   else()
-    find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs videoio)
+    find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs videoio highgui)
   endif()
+  # highgui is only for examples/video_capture, which links it itself.
   target_link_libraries(pipecat_deps INTERFACE opencv_core opencv_imgproc opencv_imgcodecs opencv_videoio)
   target_compile_definitions(pipecat_deps INTERFACE PIPECAT_WITH_OPENCV)
 endif()
@@ -143,7 +144,7 @@ function(pipecat_copy_runtime_dlls target)
   if(PIPECAT_WITH_OPENCV)
     add_custom_command(TARGET ${target} POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        $<TARGET_FILE:opencv_core> $<TARGET_FILE:opencv_imgproc> $<TARGET_FILE:opencv_imgcodecs> $<TARGET_FILE:opencv_videoio>
+        $<TARGET_FILE:opencv_core> $<TARGET_FILE:opencv_imgproc> $<TARGET_FILE:opencv_imgcodecs> $<TARGET_FILE:opencv_videoio> $<TARGET_FILE:opencv_highgui>
         $<TARGET_FILE_DIR:${target}>)
   endif()
   if(PIPECAT_BUILD_SHARED)

@@ -159,6 +159,9 @@ Differences from Python worth knowing:
 - `examples/local_voice_bot`: ElevenLabs STT -> Gemini -> ElevenLabs TTS on the local microphone
   and speakers. Needs `ELEVENLABS_API_KEY`, `GEMINI_API_KEY`. Use headphones.
 
+- `examples/video_capture` (needs `-DPIPECAT_WITH_OPENCV=ON`): lists the cameras OpenCV can open, lets you pick one
+  (or pass an index or a video file), and shows it at 15 fps in a window. q or Esc quits. No API keys.
+
 ## Status
 
 See `progress.md` for what is ported and what remains, and `checks.md` for the evidence per requirement.
