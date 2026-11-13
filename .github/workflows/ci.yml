@@ -45,3 +45,30 @@ jobs:
             -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DCMAKE_PREFIX_PATH=${{ runner.temp }}/pipecat
           cmake --build build-consumer
           ./build-consumer/consumer
+
+  # The image-processing code that needs OpenCV (encoding, resizing, cv::Mat frames, VideoCaptureProcessor).
+  # The installed package does not require OpenCV, so this job builds and tests but does not install.
+  linux-opencv:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++-14, clang++-18]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y libboost-all-dev libssl-dev libopencv-dev ninja-build g++-14 clang-18
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} \
+            -DPIPECAT_WITH_OPENCV=ON
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      # The OpenCV cases are compiled out without PIPECAT_WITH_OPENCV; make sure they were really built and run.
+      - name: OpenCV tests are part of the suite
+        run: |
+          tests=$(find build -name pipecat_tests -type f | head -n 1)
+          "$tests" --list_content 2>&1 | grep -q capture_pushes_every_frame_of_an_image_sequence
+          "$tests" --run_test=image,video
