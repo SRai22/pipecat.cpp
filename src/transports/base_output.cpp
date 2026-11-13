@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "pipecat/audio/utils.hpp"
+#include "pipecat/utils/image.hpp"
 
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
@@ -122,7 +123,10 @@ Awaitable<void> BaseOutputTransport::handle_frame(FramePtr frame) {
   if (auto audio = frame_ptr_cast<OutputAudioRawFrame>(frame)) {
     co_await handle_audio_frame(audio);
   } else if (auto image = frame_ptr_cast<OutputImageRawFrame>(frame); image && !image->sync_with_audio) {
-    if (params_.video_out_enabled) co_await write_video_frame(image);
+    if (params_.video_out_enabled) {
+      auto fitted = co_await fit_output_image(image, {params_.video_out_width, params_.video_out_height});
+      co_await write_video_frame(fitted);
+    }
     co_await push_frame(frame);
   } else if (is<TTSStoppedFrame>(frame)) {
     // Play the partial chunk left in the buffer before the stop.
@@ -252,7 +256,8 @@ Awaitable<void> BaseOutputTransport::handle_queued_frame(FramePtr frame) {
   } else if (is<OutputAudioRawFrame>(frame)) {
     // Plain audio (e.g. sounds) doesn't count as speech.
   } else if (auto image = frame_ptr_cast<OutputImageRawFrame>(frame)) {
-    co_await write_video_frame(image);
+    auto fitted = co_await fit_output_image(image, {params_.video_out_width, params_.video_out_height});
+    co_await write_video_frame(fitted);
   } else if (is<OutputTransportMessageFrame>(frame)) {
     co_await send_message(frame);
   } else if (is<OutputDTMFFrame>(frame)) {

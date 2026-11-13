@@ -20,9 +20,6 @@ namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 class LLMService;
 
-using FunctionCallResultCallback =
-    std::function<Awaitable<void>(boost::json::value result, std::optional<FunctionCallResultProperties> properties)>;
-
 /// What a function call handler receives.
 struct FunctionCallParams {
   std::string function_name;

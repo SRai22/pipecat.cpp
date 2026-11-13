@@ -1,6 +1,7 @@
 #include "pipecat/processors/aggregators/llm_response_universal.hpp"
 
 #include "pipecat/clocks/clocks.hpp"
+#include "pipecat/utils/image.hpp"
 
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
@@ -519,10 +520,8 @@ Awaitable<void> LLMAssistantAggregator::process_frame(FramePtr frame, FrameDirec
     co_await handle_function_call_result(*res);
   } else if (auto* fc = frame_cast<FunctionCallCancelFrame>(frame)) {
     co_await handle_function_call_cancel(*fc);
-  } else if (auto* img = frame_cast<UserImageRawFrame>(frame)) {
-    auto mime = img->format ? "image/" + *img->format : std::string("image/jpeg");
-    context_->add_message(LLMContext::create_image_message(img->image, mime, img->text));
-    if (img->run_llm.value_or(true)) co_await push_context_frame(FrameDirection::Upstream);
+  } else if (auto img = frame_ptr_cast<UserImageRawFrame>(frame)) {
+    co_await handle_user_image_frame(img);
   } else {
     if (is<UserStartedSpeakingFrame>(frame)) user_speaking_ = true;
     if (is<UserStoppedSpeakingFrame>(frame)) user_speaking_ = false;
@@ -644,6 +643,13 @@ Awaitable<void> LLMAssistantAggregator::handle_function_call_result(const Functi
   }
 
   bool run_llm = false;
+  // An image that answered this call's image request goes in after the result, and runs the LLM.
+  if (auto image = function_calls_image_results_.find(frame.tool_call_id);
+      image != function_calls_image_results_.end()) {
+    auto held = std::move(image->second);
+    function_calls_image_results_.erase(image);
+    run_llm = co_await maybe_append_image_to_context(*held);
+  }
   if (!frame.result.is_null()) {
     if (frame.properties && frame.properties->run_llm) {
       run_llm = *frame.properties->run_llm;
@@ -666,6 +672,39 @@ Awaitable<void> LLMAssistantAggregator::handle_function_call_result(const Functi
   }
 }
 
+Awaitable<void> LLMAssistantAggregator::handle_user_image_frame(std::shared_ptr<UserImageRawFrame> frame) {
+  bool appended = false;
+  auto& request = frame->request;
+  if (request && request->tool_call_id && function_calls_in_progress_.contains(*request->tool_call_id)) {
+    // The image answers a function call: hold it until the call's result is in the context, and
+    // let the call finish now that its image is here.
+    function_calls_image_results_[*request->tool_call_id] = frame;
+    if (request->result_callback) co_await request->result_callback(json::value(nullptr), std::nullopt);
+  } else {
+    appended = co_await maybe_append_image_to_context(*frame);
+  }
+  if (appended && frame->run_llm.value_or(true)) co_await push_context_frame(FrameDirection::Upstream);
+}
+
+Awaitable<bool> LLMAssistantAggregator::maybe_append_image_to_context(const UserImageRawFrame& frame) {
+  if (!frame.append_to_context.value_or(false)) co_return false;
+  EncodedImage encoded;
+  std::exception_ptr failure;
+  try {
+    encoded = co_await to_thread([image = frame.image, size = frame.size, format = frame.format] {
+      return encode_image(image, size, format);
+    });
+  } catch (...) {
+    failure = std::current_exception();
+  }
+  if (failure) {
+    co_await push_error("Could not encode a user image for the LLM context", failure);
+    co_return false;
+  }
+  context_->add_message(LLMContext::create_image_message(encoded.data, encoded.mime_type, frame.text));
+  co_return true;
+}
+
 Awaitable<void> LLMAssistantAggregator::maybe_push_context() {
   if (has_queued_frame(frame_type<FunctionCallResultFrame>()) || has_queued_frame(frame_type<LLMMessagesAppendFrame>())) {
     logger::debug("{}: More results or appends queued - deferring context frame push.", name());
@@ -682,6 +721,7 @@ Awaitable<void> LLMAssistantAggregator::maybe_push_context() {
 
 Awaitable<void> LLMAssistantAggregator::handle_function_call_cancel(const FunctionCallCancelFrame& frame) {
   logger::debug("{} FunctionCallCancelFrame: [{}:{}]", name(), frame.function_name, frame.tool_call_id);
+  function_calls_image_results_.erase(frame.tool_call_id);
   auto it = function_calls_in_progress_.find(frame.tool_call_id);
   if (it == function_calls_in_progress_.end() || !it->second) co_return;
   auto call = it->second;

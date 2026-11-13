@@ -30,6 +30,12 @@ cmake --build build
 ONNX Runtime (Silero VAD, Smart Turn) and miniaudio (the local audio transport) are fetched at
 configure time; turn them off with `-DPIPECAT_WITH_ONNXRUNTIME=OFF` and `-DPIPECAT_WITH_MINIAUDIO=OFF`.
 
+Image processing is opt-in with `-DPIPECAT_WITH_OPENCV=ON` (system OpenCV 4, or `<PIPECAT_THIRDPARTY_DIR>/OpenCV`
+on Windows). It encodes raw user images as JPEG for the LLM context, resizes output video to
+`video_out_width` x `video_out_height`, and `pipecat/utils/image_cv.hpp` gives `cv::Mat` views of frames.
+Without it, only already-encoded images (`format` `image/jpeg`, ...) reach the context. An installed
+package does not link OpenCV for you: link it in the consuming project.
+
 Run the tests:
 
 ```bash

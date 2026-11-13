@@ -99,6 +99,37 @@ if(PIPECAT_WITH_MINIAUDIO)
   endif()
 endif()
 
+# OpenCV (encoding and resizing raw images, cv::Mat views of frames). Off by default. Windows uses the
+# prebuilt tree (<PIPECAT_THIRDPARTY_DIR>/OpenCV/Bin); elsewhere a system OpenCV 4. Only the build tree
+# links it: an installed package leaves OpenCV to the consumer (pipecatConfig.cmake does not require it).
+option(PIPECAT_WITH_OPENCV "Build OpenCV-backed image processing" OFF)
+if(PIPECAT_WITH_OPENCV)
+  if(WIN32 AND PIPECAT_THIRDPARTY_DIR)
+    # The tree's OpenCVConfig.cmake needs an OpenCVModules.cmake it does not ship, so the three modules
+    # are imported by hand, like OpenSSL above.
+    set(_cv "${PIPECAT_THIRDPARTY_DIR}/OpenCV")
+    foreach(_m core imgproc imgcodecs)
+      if(NOT EXISTS "${_cv}/Bin/VC17/x64/Release/opencv_${_m}4110.lib")
+        message(FATAL_ERROR "opencv_${_m}4110.lib not found under ${_cv}/Bin/VC17/x64/Release")
+      endif()
+      add_library(opencv_${_m} SHARED IMPORTED)
+      set_target_properties(opencv_${_m} PROPERTIES
+        IMPORTED_CONFIGURATIONS "DEBUG;RELEASE"
+        IMPORTED_IMPLIB_DEBUG "${_cv}/Bin/VC17/x64/Debug/opencv_${_m}4110.lib"
+        IMPORTED_LOCATION_DEBUG "${_cv}/Bin/VC17/x64/Debug/opencv_${_m}4110.dll"
+        IMPORTED_IMPLIB_RELEASE "${_cv}/Bin/VC17/x64/Release/opencv_${_m}4110.lib"
+        IMPORTED_LOCATION_RELEASE "${_cv}/Bin/VC17/x64/Release/opencv_${_m}4110.dll"
+        MAP_IMPORTED_CONFIG_RELWITHDEBINFO RELEASE
+        MAP_IMPORTED_CONFIG_MINSIZEREL RELEASE
+        INTERFACE_INCLUDE_DIRECTORIES "${_cv}/include")
+    endforeach()
+  else()
+    find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
+  endif()
+  target_link_libraries(pipecat_deps INTERFACE opencv_core opencv_imgproc opencv_imgcodecs)
+  target_compile_definitions(pipecat_deps INTERFACE PIPECAT_WITH_OPENCV)
+endif()
+
 # Copies runtime DLLs next to an executable (Windows has no rpath).
 function(pipecat_copy_runtime_dlls target)
   if(NOT WIN32)
@@ -108,6 +139,12 @@ function(pipecat_copy_runtime_dlls target)
     add_custom_command(TARGET ${target} POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${onnxruntime_SOURCE_DIR}/lib/onnxruntime.dll" $<TARGET_FILE_DIR:${target}>)
+  endif()
+  if(PIPECAT_WITH_OPENCV)
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:opencv_core> $<TARGET_FILE:opencv_imgproc> $<TARGET_FILE:opencv_imgcodecs>
+        $<TARGET_FILE_DIR:${target}>)
   endif()
   if(PIPECAT_BUILD_SHARED)
     add_custom_command(TARGET ${target} POST_BUILD

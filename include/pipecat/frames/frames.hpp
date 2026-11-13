@@ -445,6 +445,10 @@ struct FunctionCallResultProperties {
   bool is_final = true;
 };
 
+/// Reports a function call's result; see `FunctionCallParams::result_callback`.
+using FunctionCallResultCallback =
+    std::function<Awaitable<void>(json::value result, std::optional<FunctionCallResultProperties> properties)>;
+
 struct FunctionCallResultFrame : DataFrame {
   PIPECAT_FRAME(FunctionCallResultFrame)
   FunctionCallResultFrame() { interruptible = false; }
@@ -683,6 +687,9 @@ struct UserImageRequestFrame : SystemFrame {
   std::optional<std::string> video_source;
   std::optional<std::string> function_name;
   std::optional<std::string> tool_call_id;
+  /// The result callback of the function call that made the request. The assistant aggregator calls it
+  /// (with a null result) when the image arrives, so the call finishes together with the image.
+  FunctionCallResultCallback result_callback;
 };
 
 struct InputAudioRawFrame : SystemFrame, AudioRawFrame {

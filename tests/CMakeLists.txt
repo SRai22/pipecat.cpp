@@ -8,6 +8,7 @@ add_executable(pipecat_tests
   test_elevenlabs_http_stt.cpp
   test_elevenlabs_tts.cpp
   test_expressive.cpp
+  test_image.cpp
   test_llm.cpp
   test_loopback_transport.cpp
   test_multipart.cpp

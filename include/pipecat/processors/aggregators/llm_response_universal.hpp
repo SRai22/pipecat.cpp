@@ -215,6 +215,9 @@ class LLMAssistantAggregator : public LLMContextAggregator {
   Awaitable<void> handle_function_call_result(const FunctionCallResultFrame& frame);
   Awaitable<void> handle_function_call_cancel(const FunctionCallCancelFrame& frame);
   Awaitable<void> maybe_push_context();
+  Awaitable<void> handle_user_image_frame(std::shared_ptr<UserImageRawFrame> frame);
+  /// Encodes the image into the context when it asks for that (`append_to_context`). Returns whether it did.
+  Awaitable<bool> maybe_append_image_to_context(const UserImageRawFrame& frame);
   Awaitable<void> handle_text(const TextFrame& frame);
   void update_function_call_result(const std::string& tool_call_id, const std::string& result);
   Awaitable<void> trigger_assistant_turn_started();
@@ -224,6 +227,8 @@ class LLMAssistantAggregator : public LLMContextAggregator {
   std::string assistant_turn_start_timestamp_;
   // nullptr until FunctionCallInProgressFrame arrives for a started call.
   std::map<std::string, std::shared_ptr<FunctionCallInProgressFrame>> function_calls_in_progress_;
+  // Images that answered a function call's image request, held until its result arrives.
+  std::map<std::string, std::shared_ptr<UserImageRawFrame>> function_calls_image_results_;
   bool user_speaking_ = false;
   bool bot_speaking_ = false;
   bool context_push_owed_ = false;
