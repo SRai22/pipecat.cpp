@@ -166,3 +166,8 @@ Differences from Python worth knowing:
 
 See `progress.md` for what is ported and what remains, and `checks.md` for the evidence per requirement.
 
+## License
+
+BSD 2-Clause, see `LICENSE`. This is a port of [Pipecat](https://github.com/pipecat-ai/pipecat)
+(Copyright (c) Daily); the upstream copyright notice is retained as the license requires.
+The C++ port is Copyright (c) 2026 Shravan Somashekara Rai.
