@@ -72,3 +72,37 @@ jobs:
           tests=$(find build -name pipecat_tests -type f | head -n 1)
           "$tests" --list_content 2>&1 | grep -q capture_pushes_every_frame_of_an_image_sequence
           "$tests" --run_test=image,video
+
+  # The SmallWebRTC transport: libdatachannel and Opus are fetched and built static. The installed package
+  # does not carry them, so this job builds and tests but does not install. The interop step connects aiortc,
+  # the stack upstream Pipecat uses, to the echo example.
+  linux-webrtc:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++-14, clang++-18]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y libboost-all-dev libssl-dev ninja-build g++-14 clang-18
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} \
+            -DPIPECAT_WITH_WEBRTC=ON
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      # The WebRTC cases are compiled out without PIPECAT_WITH_WEBRTC; make sure they were really built and run.
+      - name: WebRTC tests are part of the suite
+        run: |
+          tests=$(find build -name pipecat_tests -type f | head -n 1)
+          "$tests" --list_content 2>&1 | grep -q audio_and_messages_make_the_round_trip
+      - name: Interop with aiortc
+        if: matrix.compiler == 'g++-14'
+        run: |
+          python3 -m venv venv && ./venv/bin/pip install aiortc numpy
+          ./build/examples/example_smallwebrtc_voice_bot --echo &
+          sleep 3
+          ./venv/bin/python tests/interop/aiortc_client.py http://localhost:7860

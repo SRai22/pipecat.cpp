@@ -28,6 +28,9 @@ add_executable(pipecat_tests
   test_vad_processor.cpp
 )
 target_link_libraries(pipecat_tests PRIVATE pipecat::pipecat pipecat_testing)
+if(PIPECAT_WITH_WEBRTC)
+  target_sources(pipecat_tests PRIVATE test_smallwebrtc.cpp)
+endif()
 pipecat_copy_runtime_dlls(pipecat_tests)
 target_precompile_headers(pipecat_tests PRIVATE ${PROJECT_SOURCE_DIR}/include/pipecat/frames/frames.hpp)
 

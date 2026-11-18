@@ -4,4 +4,5 @@ target_sources(pipecat PRIVATE
 )
 
 add_subdirectory(local)
+add_subdirectory(smallwebrtc)
 add_subdirectory(websocket)

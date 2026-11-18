@@ -38,6 +38,11 @@ package does not link OpenCV for you: link it in the consuming project.
 `VideoCaptureProcessor` reads a webcam, file or image sequence and feeds the pipeline as `UserImageRawFrame`s,
 answering `UserImageRequestFrame`s, so a vision function call works without a video transport.
 
+The WebRTC transport (SmallWebRTC) is opt-in with `-DPIPECAT_WITH_WEBRTC=ON`. It fetches and builds
+[libdatachannel](https://github.com/paullouisageneau/libdatachannel) (ICE, DTLS, SRTP, data channels) and
+[libopus](https://github.com/xiph/opus), both static, so the first build takes a few minutes longer. As with OpenCV,
+an installed package does not carry them: link them in the consuming project. See "WebRTC" below.
+
 Run the tests:
 
 ```bash
@@ -97,6 +102,7 @@ Model files (`silero_vad.onnx`, `smart-turn-v3.2-cpu.onnx`) are found, in order,
 | TLS | OpenSSL |
 | Silero VAD, Smart Turn | ONNX Runtime (fetched) |
 | Local audio | miniaudio (fetched, single header) |
+| WebRTC (optional) | libdatachannel, libopus (fetched, static) |
 | Tests | Boost.Test (header-only) |
 
 ## Layout
@@ -115,7 +121,7 @@ The source tree mirrors the Python package (`src/pipecat/...`):
 | `include/pipecat/utils/context` | Context summarization config and helpers |
 | `include/pipecat/audio` | VAD (Silero, energy), turn analyzers (Smart Turn v3), resampler, loudness, G.711 |
 | `include/pipecat/services` | `LLMService`, `STTService`, `TTSService`, OpenAI, Anthropic, Gemini, Deepgram, Cartesia, ElevenLabs |
-| `include/pipecat/transports` | Base input/output transports, WebSocket server / client / session, local audio |
+| `include/pipecat/transports` | Base input/output transports, WebSocket server / client / session, local audio, SmallWebRTC (connection, request handler, HTTP signalling, transport) |
 | `include/pipecat/serializers` | Protobuf (pipecat clients), Twilio |
 | `include/pipecat/utils` | asyncio-style runtime, logging, HTTP/WebSocket clients |
 
@@ -149,6 +155,29 @@ Differences from Python worth knowing:
 - Settings are JSON objects (`{"model": ..., "voice": ...}`) updated with the
   service's `*UpdateSettingsFrame`.
 
+## WebRTC
+
+`SmallWebRTCTransport` talks to a browser (or any WebRTC client) the way Python's `SmallWebRTCTransport` does, and
+the Pipecat web clients connect to it unchanged: `POST /api/offer` with the SDP offer, `PATCH /api/offer` for ICE
+candidates. `SmallWebRTCHttpServer` serves those two endpoints (plus `/status` and `/start`), and
+`SmallWebRTCRequestHandler` creates a `SmallWebRTCConnection` per offer and hands it to your callback:
+
+```cpp
+auto handler = std::make_shared<SmallWebRTCRequestHandler>(std::vector<IceServer>{{.url = "stun:stun.l.google.com:19302"}});
+SmallWebRTCHttpServer server(handler, [ex](std::shared_ptr<SmallWebRTCConnection> connection) -> Awaitable<void> {
+  asio::co_spawn(ex, run_bot(connection), asio::detached);  // a SmallWebRTCTransport(connection, params) inside
+  co_return;
+}, "0.0.0.0", 7860);
+co_await server.run();
+```
+
+What works: mono Opus audio both ways (resampled to the pipeline's rates), data-channel messages (RTVI and your
+own) with the same queueing and keep-alive rules as upstream, `trackStatus` / `renegotiate` / `peerLeft`
+signalling, ICE restarts (`restart_pc`), single or multiple connections. What does not yet: **video** (the
+offer's video m-lines are refused, so cameras and screen share have no effect), ESP32 SDP munging, hosting the
+prebuilt UI, and stereo output. `tests/interop/aiortc_client.py` checks the bot against aiortc, the stack
+Python Pipecat uses.
+
 ## Examples
 
 - `examples/hello_pipeline`: a processor in a pipeline, no network.
@@ -158,6 +187,9 @@ Differences from Python worth knowing:
 
 - `examples/local_voice_bot`: ElevenLabs STT -> Gemini -> ElevenLabs TTS on the local microphone
   and speakers. Needs `ELEVENLABS_API_KEY`, `GEMINI_API_KEY`. Use headphones.
+
+- `examples/smallwebrtc_voice_bot` (needs `-DPIPECAT_WITH_WEBRTC=ON`): the same bot as `websocket_voice_bot` served to a
+  browser over WebRTC on port 7860; `--echo` needs no API keys.
 
 - `examples/video_capture` (needs `-DPIPECAT_WITH_OPENCV=ON`): lists the cameras OpenCV can open, lets you pick one
   (or pass an index or a video file), and shows it at 15 fps in a window. q or Esc quits. No API keys.

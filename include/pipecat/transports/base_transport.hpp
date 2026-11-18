@@ -32,6 +32,8 @@ struct TransportParams {
   double audio_out_volume = 1.0;
   int audio_out_end_silence_secs = 2;
   double audio_out_write_timeout_secs = 10.0;
+  /// Send silence while nothing is queued (a transport with its own clock, like WebRTC, keeps time that way).
+  bool audio_out_auto_silence = true;
 
   bool audio_in_enabled = false;
   std::optional<int> audio_in_sample_rate;

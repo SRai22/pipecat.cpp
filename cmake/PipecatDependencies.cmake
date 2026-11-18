@@ -131,6 +131,44 @@ if(PIPECAT_WITH_OPENCV)
   target_compile_definitions(pipecat_deps INTERFACE PIPECAT_WITH_OPENCV)
 endif()
 
+# WebRTC (SmallWebRTC transport): libdatachannel (ICE, DTLS, SRTP, SCTP, Opus RTP) and libopus, both fetched
+# and built static. Off by default. Only the build tree links them: an installed package leaves them to the
+# consumer, as with OpenCV. libdatachannel uses the OpenSSL found above.
+option(PIPECAT_WITH_WEBRTC "Build the SmallWebRTC transport" OFF)
+set(PIPECAT_LIBDATACHANNEL_VERSION "v0.24.6" CACHE STRING "libdatachannel tag to fetch")
+set(PIPECAT_OPUS_VERSION "v1.5.2" CACHE STRING "libopus tag to fetch")
+if(PIPECAT_WITH_WEBRTC)
+  set(NO_WEBSOCKET ON CACHE BOOL "" FORCE)
+  set(NO_EXAMPLES ON CACHE BOOL "" FORCE)
+  set(NO_TESTS ON CACHE BOOL "" FORCE)
+  set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+  set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+  set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+  set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+  # The two libraries are static whatever the global setting is, and the dependency build must not touch it.
+  set(_pipecat_saved_shared "${BUILD_SHARED_LIBS}")
+  set(BUILD_SHARED_LIBS OFF)
+  FetchContent_Declare(libdatachannel
+    GIT_REPOSITORY https://github.com/paullouisageneau/libdatachannel.git
+    GIT_TAG ${PIPECAT_LIBDATACHANNEL_VERSION} GIT_SHALLOW TRUE GIT_SUBMODULES_RECURSE TRUE)
+  FetchContent_Declare(opus
+    GIT_REPOSITORY https://github.com/xiph/opus.git
+    GIT_TAG ${PIPECAT_OPUS_VERSION} GIT_SHALLOW TRUE)
+  FetchContent_MakeAvailable(libdatachannel opus)
+  set(BUILD_SHARED_LIBS "${_pipecat_saved_shared}")
+  # Built because pipecat links them, but kept out of `install`: the package leaves them to the consumer.
+  set_property(DIRECTORY "${libdatachannel_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
+  set_property(DIRECTORY "${opus_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
+  # The static libraries end up in a shared pipecat, so they must be position independent.
+  foreach(_t datachannel-static juice-static usrsctp srtp2 opus)
+    if(TARGET ${_t})
+      set_target_properties(${_t} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    endif()
+  endforeach()
+  target_link_libraries(pipecat_deps INTERFACE LibDataChannel::LibDataChannelStatic opus)
+  target_compile_definitions(pipecat_deps INTERFACE PIPECAT_WITH_WEBRTC)
+endif()
+
 # Copies runtime DLLs next to an executable (Windows has no rpath).
 function(pipecat_copy_runtime_dlls target)
   if(NOT WIN32)

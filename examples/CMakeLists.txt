@@ -19,3 +19,10 @@ if(PIPECAT_WITH_OPENCV)
   target_link_libraries(example_video_capture PRIVATE pipecat::pipecat opencv_highgui)
   pipecat_copy_runtime_dlls(example_video_capture)
 endif()
+
+# Needs the WebRTC stack (libdatachannel and Opus).
+if(PIPECAT_WITH_WEBRTC)
+  add_executable(example_smallwebrtc_voice_bot ${CMAKE_CURRENT_SOURCE_DIR}/smallwebrtc_voice_bot/main.cpp)
+  target_link_libraries(example_smallwebrtc_voice_bot PRIVATE pipecat::pipecat)
+  pipecat_copy_runtime_dlls(example_smallwebrtc_voice_bot)
+endif()
