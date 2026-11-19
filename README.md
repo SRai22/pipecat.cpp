@@ -189,7 +189,8 @@ Python Pipecat uses.
   and speakers. Needs `ELEVENLABS_API_KEY`, `GEMINI_API_KEY`. Use headphones.
 
 - `examples/smallwebrtc_voice_bot` (needs `-DPIPECAT_WITH_WEBRTC=ON`): the same bot as `websocket_voice_bot` served to a
-  browser over WebRTC on port 7860; `--echo` needs no API keys.
+  browser over WebRTC on port 7860; `--echo` needs no API keys. `test.html` next to it is a browser check for
+  `--echo`: serve the folder (`python3 -m http.server 8000`), open `/test.html` and click Start test.
 
 - `examples/video_capture` (needs `-DPIPECAT_WITH_OPENCV=ON`): lists the cameras OpenCV can open, lets you pick one
   (or pass an index or a video file), and shows it at 15 fps in a window. q or Esc quits. No API keys.

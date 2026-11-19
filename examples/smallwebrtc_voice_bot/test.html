@@ -1,0 +1,64 @@
+<!doctype html><meta charset=utf-8><title>SmallWebRTC browser test</title>
+<!-- Browser check for `example_smallwebrtc_voice_bot --echo`: it asks for your microphone, connects to the bot
+     and plays back what the bot sends (your own voice, echoed: use headphones). It also reports the
+     data-channel messages and the loudness and pitch of the returned audio. Tick the box to send a generated
+     440 Hz tone instead of the microphone (no permission needed). Serve it from this folder (python3 -m http.server 8000), open http://localhost:8000/test.html
+     and click Start test. The bot allows any origin. Change the URL below if the bot is elsewhere. -->
+<body style="font:14px monospace"><button id=go style="font-size:20px;padding:10px">Start test</button>
+<label><input type=checkbox id=tone> send a 440 Hz tone instead of the microphone</label>
+<p>Speak for a few seconds; the test runs 8 s. Use headphones: the bot echoes your voice.</p>
+<pre id=log></pre><pre id=result>pending</pre>
+<script>
+const log = m => { document.getElementById('log').textContent += m + '\n'; };
+document.getElementById('go').onclick = async () => {
+  const r = { dcOpen:false, messages:[], connState:null, peakHz:null, rms:0, loudFrames:0 };
+  try {
+    const ctx = new AudioContext(); await ctx.resume();
+    let stream;
+    if (document.getElementById('tone').checked) {
+      const osc = ctx.createOscillator(); osc.frequency.value = 440;
+      const gain = ctx.createGain(); gain.gain.value = 0.3;
+      const dest = ctx.createMediaStreamDestination();
+      osc.connect(gain).connect(dest); osc.start();
+      stream = dest.stream;
+    } else {
+      stream = await navigator.mediaDevices.getUserMedia({audio: true});   // asks for the microphone
+      log('microphone: ' + stream.getAudioTracks()[0].label);
+    }
+    const pc = new RTCPeerConnection({iceServers: []});
+    pc.addTrack(stream.getAudioTracks()[0], stream);
+    pc.addTransceiver('video', {direction:'sendrecv'});   // like the real client
+    pc.addTransceiver('video', {direction:'sendrecv'});   // screen share
+    const dc = pc.createDataChannel('pipecat');
+    dc.onopen = () => { r.dcOpen = true; log('data channel open');
+      setInterval(() => dc.send('ping ' + Date.now()), 1000);
+      dc.send(JSON.stringify({hello:'from chrome'})); };
+    dc.onmessage = e => { r.messages.push(e.data); log('msg: ' + e.data); };
+    pc.onconnectionstatechange = () => { r.connState = pc.connectionState; log('state: ' + pc.connectionState); };
+    const analyser = ctx.createAnalyser(); analyser.fftSize = 4096;
+    pc.ontrack = e => { log('track ' + e.track.kind);
+      if (e.track.kind !== 'audio') return;
+      // the <audio> element plays the bot's voice (and makes Chrome pull the remote audio)
+      const a = new Audio(); a.srcObject = e.streams[0] || new MediaStream([e.track]); a.play().catch(()=>{});
+      ctx.createMediaStreamSource(new MediaStream([e.track])).connect(analyser); };
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise(res => { if (pc.iceGatheringState === 'complete') res(); else pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && res(); setTimeout(res, 3000); });
+    const resp = await fetch('http://localhost:7860/api/offer', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({sdp: pc.localDescription.sdp, type: pc.localDescription.type})});
+    const ans = await resp.json(); log('answer pc_id ' + ans.pc_id);
+    r.answerHasSsrc = ans.sdp.includes('a=ssrc'); r.videoRejected = /m=video 0 /.test(ans.sdp);
+    await pc.setRemoteDescription({type: ans.type, sdp: ans.sdp});
+    const buf = new Float32Array(analyser.fftSize), spec = new Float32Array(analyser.frequencyBinCount);
+    for (let i = 0; i < 80; i++) {            // 8 s of measuring
+      await new Promise(res => setTimeout(res, 100));
+      analyser.getFloatTimeDomainData(buf); const rms = Math.sqrt(buf.reduce((s,x)=>s+x*x,0)/buf.length);
+      if (rms > 0.02) { r.loudFrames++; analyser.getFloatFrequencyData(spec);
+        let m = 0; for (let k = 1; k < spec.length; k++) if (spec[k] > spec[m]) m = k;
+        r.peakHz = Math.round(m * ctx.sampleRate / analyser.fftSize); r.rms = Math.max(r.rms, rms); }
+    }
+    r.stats = await pc.getStats().then(s => { let o = {}; s.forEach(v => { if (v.type === 'inbound-rtp' && v.kind === 'audio') o.inboundPackets = v.packetsReceived; if (v.type === 'outbound-rtp' && v.kind === 'audio') o.outboundPackets = v.packetsSent; }); return o; });
+    pc.close();
+  } catch (e) { r.error = String(e); }
+  document.getElementById('result').textContent = 'RESULT ' + JSON.stringify(r);
+};
+</script>
