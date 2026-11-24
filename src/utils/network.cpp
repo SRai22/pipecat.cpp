@@ -275,7 +275,7 @@ Awaitable<HttpResponse> HttpClient::request(std::string method, std::string url,
     out.body = std::move(res.body());
   });
   if (out.status < 200 || out.status >= 300)
-    throw HttpError(out.status, std::format("HTTP {} from {}: {}", out.status, u.host, out.body));
+    throw HttpError(out.status, std::format("HTTP {} from {}: {}", out.status, u.host, out.body), out.body);
   co_return out;
 }
 
@@ -308,7 +308,7 @@ Awaitable<int> HttpClient::stream(std::string method, std::string url, Headers h
       }
     }
   });
-  if (status < 200 || status >= 300) throw HttpError(status, std::format("HTTP {} from {}: {}", status, u.host, error_body));
+  if (status < 200 || status >= 300) throw HttpError(status, std::format("HTTP {} from {}: {}", status, u.host, error_body), error_body);
   co_return status;
 }
 

@@ -21,6 +21,9 @@ enum class ErrorCategory {
   Connectivity,
   Server,
   Application,
+  /// The provider's content policy rejected the request's content: about that content, not the
+  /// service's health, but no response is coming for the request.
+  ContentFiltered,
 };
 
 /// Whether the failure keeps recurring until credentials or settings change.
@@ -30,11 +33,15 @@ const char* to_string(ErrorCategory category);
 /// An HTTP (or websocket handshake) failure carrying the provider's status code.
 class HttpError : public std::runtime_error {
  public:
-  HttpError(int status, const std::string& message) : std::runtime_error(message), status_(status) {}
+  HttpError(int status, const std::string& message, std::string body = {})
+      : std::runtime_error(message), status_(status), body_(std::move(body)) {}
   int status() const { return status_; }
+  /// The response body, when the throwing site kept it.
+  const std::string& body() const { return body_; }
 
  private:
   int status_;
+  std::string body_;
 };
 
 /// The service could not be reached.

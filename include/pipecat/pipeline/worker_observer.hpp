@@ -37,6 +37,7 @@ class WorkerObserver : public BaseObserver {
     std::shared_ptr<BaseObserver> observer;
     Queue<Item> queue;
     Task task;
+    bool removed = false;
   };
 
   void start_proxy(Proxy& proxy);
@@ -44,6 +45,12 @@ class WorkerObserver : public BaseObserver {
   void send_to_proxies(const Item& item);
 
   std::vector<std::unique_ptr<Proxy>> proxies_;
+  // Removed proxies, kept alive until cleanup: one removed from its own callback is still running.
+  std::vector<std::unique_ptr<Proxy>> retired_;
+  // The proxy whose observer callback is running, to tell an observer removing itself.
+  // shortcut: set across suspensions, so another task removing the same observer meanwhile is read as
+  // self-removal and skips the cancel; the proxy still ends after its callback. Upgrade if that matters.
+  Proxy* running_proxy_ = nullptr;
   bool started_ = false;
   // Ids of frames already pushed once, bounded so long sessions don't grow it forever.
   std::unordered_set<uint64_t> frames_pushed_;

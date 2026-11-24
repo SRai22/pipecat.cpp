@@ -90,6 +90,8 @@ BOOST_AUTO_TEST_CASE(transcript_labels_roles_tool_calls_and_results) {
   BOOST_TEST(text.find("USER: hi") != std::string::npos);
   BOOST_TEST(text.find("TOOL_CALL: f({})") != std::string::npos);
   BOOST_TEST(text.find("TOOL_RESULT[t1]: 42") != std::string::npos);
+  // The tool message is written once, not also as a "TOOL: 42" line.
+  BOOST_TEST(text.find("TOOL: 42") == std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(token_estimate_counts_characters_and_overhead) {

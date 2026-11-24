@@ -3,6 +3,8 @@
 
 #include <deque>
 #include <map>
+#include <memory>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -36,7 +38,9 @@ class ParallelPipeline : public BasePipeline {
   Awaitable<void> flush_buffered_frames();
 
   std::vector<FrameProcessorPtr> pipelines_;
-  std::unordered_set<uint64_t> seen_ids_;
+  // Frames already pushed by a branch, held weakly so the set only keeps ids of live frames.
+  std::unordered_map<uint64_t, std::weak_ptr<Frame>> seen_ids_;
+  size_t prune_seen_at_ = 1024;
   std::map<uint64_t, size_t> frame_counter_;
   bool synchronizing_ = false;
   std::deque<std::pair<FramePtr, FrameDirection>> buffered_frames_;

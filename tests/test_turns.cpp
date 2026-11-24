@@ -513,3 +513,32 @@ BOOST_AUTO_TEST_CASE(finished_background_work_hands_over_to_idle) {
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE(spoken_words)
+
+BOOST_AUTO_TEST_CASE(counts_whitespace_separated_words) {
+  BOOST_TEST(count_spoken_words("") == 0);
+  BOOST_TEST(count_spoken_words("hello  big world") == 3);
+}
+
+BOOST_AUTO_TEST_CASE(each_chinese_or_japanese_letter_is_a_word) {
+  BOOST_TEST(count_spoken_words("你好吗") == 3);
+  BOOST_TEST(count_spoken_words("你好，世界。") == 4);        // punctuation is not a word
+  BOOST_TEST(count_spoken_words("こんにちは") == 5);
+  BOOST_TEST(count_spoken_words("我 love 你") == 3);           // a Latin run in the same token is one word
+  BOOST_TEST(count_spoken_words("안녕하세요") == 1);           // Korean is space-separated
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE(content_filter_errors)
+
+BOOST_AUTO_TEST_CASE(content_filter_400_is_not_permanent) {
+  auto filtered = std::make_exception_ptr(HttpError(400, "HTTP 400", R"({"error":{"code":"content_filter"}})"));
+  BOOST_TEST((classify_http_exception(filtered) == ErrorCategory::ContentFiltered));
+  BOOST_TEST(!is_permanent(ErrorCategory::ContentFiltered));
+  auto plain = std::make_exception_ptr(HttpError(400, "HTTP 400", R"({"error":{"code":"invalid_value"}})"));
+  BOOST_TEST((classify_http_exception(plain) == ErrorCategory::InvalidRequest));
+}
+
+BOOST_AUTO_TEST_SUITE_END()

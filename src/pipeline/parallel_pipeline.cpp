@@ -1,5 +1,6 @@
 #include "pipecat/pipeline/parallel_pipeline.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
@@ -63,7 +64,12 @@ Awaitable<void> ParallelPipeline::process_frame(FramePtr frame, FrameDirection d
 
 Awaitable<void> ParallelPipeline::parallel_push_frame(FramePtr frame, FrameDirection direction) {
   if (seen_ids_.contains(frame->id)) co_return;
-  seen_ids_.insert(frame->id);
+  seen_ids_.emplace(frame->id, frame);
+  if (seen_ids_.size() > prune_seen_at_) {
+    // Ids are never reused, so a dead frame's entry can go.
+    std::erase_if(seen_ids_, [](auto& entry) { return entry.second.expired(); });
+    prune_seen_at_ = std::max<size_t>(1024, seen_ids_.size() * 2);
+  }
   if (synchronizing_) {
     buffered_frames_.emplace_back(std::move(frame), direction);
   } else {

@@ -162,4 +162,77 @@ std::string base64_decode(std::string_view data) {
   return out;
 }
 
+namespace {
+
+std::vector<char32_t> decode_utf8(const std::string& text) {
+  std::vector<char32_t> out;
+  for (size_t i = 0; i < text.size();) {
+    auto c = static_cast<unsigned char>(text[i]);
+    int len = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 1;
+    char32_t cp = len == 1 ? c : c & (0xFF >> (len + 1));
+    for (int k = 1; k < len && i + k < text.size(); ++k) cp = (cp << 6) | (static_cast<unsigned char>(text[i + k]) & 0x3F);
+    out.push_back(cp);
+    i += len;
+  }
+  return out;
+}
+
+bool is_space(char32_t c) {
+  return c == ' ' || (c >= 9 && c <= 13) || (c >= 0x1C && c <= 0x1F) || c == 0x85 || c == 0xA0 || c == 0x1680 ||
+         (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
+}
+
+// shortcut: punctuation is the ASCII set plus the common CJK and general-punctuation blocks, not the full
+// Unicode "P" category; extend if a script needs it.
+bool is_punctuation(char32_t c) {
+  if (c < 0x80) return std::ispunct(static_cast<int>(c)) != 0;
+  return c == 0xA1 || c == 0xA7 || c == 0xAB || c == 0xB6 || c == 0xB7 || c == 0xBB || c == 0xBF ||
+         (c >= 0x2010 && c <= 0x2027) || (c >= 0x2030 && c <= 0x205E) || (c >= 0x3001 && c <= 0x3003) ||
+         (c >= 0x3008 && c <= 0x3011) || (c >= 0x3014 && c <= 0x301F) || c == 0x3030 || c == 0x30A0 || c == 0x30FB ||
+         (c >= 0xFF01 && c <= 0xFF0F && c != 0xFF04 && c != 0xFF0B) || (c >= 0xFF1A && c <= 0xFF1B) ||
+         (c >= 0xFF1F && c <= 0xFF20) || (c >= 0xFF3B && c <= 0xFF3D) || c == 0xFF3F || c == 0xFF5B || c == 0xFF5D ||
+         (c >= 0xFF5F && c <= 0xFF65);
+}
+
+bool is_cjk_word_char(char32_t c) {
+  bool in_range = (c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) ||
+                  (c >= 0x3040 && c <= 0x30FF) || (c >= 0x31F0 && c <= 0x31FF) || (c >= 0xFF66 && c <= 0xFF9D) ||
+                  (c >= 0x20000 && c <= 0x2A6DF) || (c >= 0x2A700 && c <= 0x2EE5F) || (c >= 0x2F800 && c <= 0x2FA1F) ||
+                  (c >= 0x30000 && c <= 0x3347F);
+  return in_range && !is_punctuation(c);
+}
+
+}  // namespace
+
+int count_spoken_words(const std::string& text) {
+  int total = 0;
+  std::vector<char32_t> token;
+  auto flush = [&] {
+    if (token.empty()) return;
+    bool has_cjk = std::ranges::any_of(token, is_cjk_word_char);
+    if (!has_cjk) {
+      ++total;
+    } else {
+      bool in_run = false;
+      for (char32_t c : token) {
+        if (is_cjk_word_char(c)) {
+          ++total;
+          in_run = false;
+        } else if (is_punctuation(c)) {
+          in_run = false;
+        } else if (!in_run) {
+          ++total;
+          in_run = true;
+        }
+      }
+    }
+    token.clear();
+  };
+  for (char32_t c : decode_utf8(text)) {
+    if (is_space(c)) flush(); else token.push_back(c);
+  }
+  flush();
+  return total;
+}
+
 }  // namespace pipecat

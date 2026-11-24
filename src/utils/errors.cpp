@@ -1,5 +1,6 @@
 #include "pipecat/utils/errors.hpp"
 
+#include <boost/json.hpp>
 #include <boost/system/system_error.hpp>
 
 #include "pipecat/utils/asyncio.hpp"
@@ -21,6 +22,7 @@ const char* to_string(ErrorCategory c) {
     case ErrorCategory::Connectivity: return "connectivity";
     case ErrorCategory::Server: return "server";
     case ErrorCategory::Application: return "application";
+    case ErrorCategory::ContentFiltered: return "content_filtered";
     default: return "unknown";
   }
 }
@@ -49,7 +51,30 @@ std::optional<int> extract_http_status_code(const std::exception_ptr& e) {
   }
 }
 
+namespace {
+// A content filter (Azure OpenAI's, or an OpenAI-compatible moderation proxy's) rejects with an HTTP 400
+// whose error code is "content_filter", which says nothing about the request being malformed.
+bool is_content_filter_rejection(const HttpError& e) {
+  if (e.status() != 400) return false;
+  boost::system::error_code ec;
+  auto body = boost::json::parse(e.body(), ec);
+  if (ec || !body.is_object()) return false;
+  auto* error = body.as_object().if_contains("error");
+  if (!error || !error->is_object()) return false;
+  auto* code = error->as_object().if_contains("code");
+  return code && code->is_string() && code->as_string() == "content_filter";
+}
+}  // namespace
+
 ErrorCategory classify_http_exception(const std::exception_ptr& e) {
+  if (e) {
+    try {
+      std::rethrow_exception(e);
+    } catch (const HttpError& he) {
+      if (is_content_filter_rejection(he)) return ErrorCategory::ContentFiltered;
+    } catch (...) {
+    }
+  }
   if (auto code = extract_http_status_code(e)) return classify_http_status_code(*code);
   if (!e) return ErrorCategory::Unknown;
   try {

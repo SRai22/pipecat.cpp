@@ -62,9 +62,7 @@ Awaitable<void> MinWordsUserTurnStartStrategy::process_frame(FramePtr frame) {
     bot_speaking_ = false;
   } else if (is<TranscriptionFrame>(frame) || (use_interim_ && is<InterimTranscriptionFrame>(frame))) {
     int min_words = bot_speaking_ ? min_words_ : 1;
-    std::istringstream words(frame_cast<TextFrame>(frame)->text);
-    int count = 0;
-    for (std::string w; words >> w;) ++count;
+    int count = count_spoken_words(frame_cast<TextFrame>(frame)->text);
     logger::debug("{} should_trigger={} num_spoken_words={} min_words={} bot_speaking={}", name(), count >= min_words,
                   count, min_words, bot_speaking_);
     if (count >= min_words) {
@@ -382,7 +380,17 @@ Awaitable<void> ExternalUserTurnStopStrategy::process_frame(FramePtr frame) {
     seen_interim_results_ = false;
     decided_ = false;
     if (transcript_task_) co_await cancel_task(std::exchange(transcript_task_, nullptr));
-    transcript_task_ = create_task(transcript_timer_handler(), "transcript_timer");
+    if (t->finalized) {
+      // No more text is coming for this speech.
+      co_await maybe_report_user_turn_stopped();
+    } else {
+      transcript_task_ = create_task(transcript_timer_handler(), "transcript_timer");
+    }
+  } else if (is<TranscriptionFinalizedFrame>(frame)) {
+    // A finalization confirmed after its text arrived brings no new text, so a decided turn stays so.
+    seen_interim_results_ = false;
+    if (transcript_task_) co_await cancel_task(std::exchange(transcript_task_, nullptr));
+    co_await maybe_report_user_turn_stopped();
   }
 }
 
@@ -450,6 +458,8 @@ Awaitable<void> EagerUserTurnStopStrategy::process_frame(FramePtr frame) {
   } else if (is_any<VADUserStartedSpeakingFrame, UserStartedSpeakingFrame, ProposedUserStartedSpeakingFrame>(frame)) {
     // Speech voids the turn's answer, and the confirmation of the speculation that gave it.
     confirmed_.reset();
+  } else if (auto* t = frame_cast<TranscriptionFrame>(frame)) {
+    committed_parts_.push_back({t->text, t->includes_inter_frame_spaces});
   }
   co_await ExternalUserTurnStopStrategy::process_frame(frame);
 }
@@ -467,7 +477,8 @@ Awaitable<void> EagerUserTurnStopStrategy::report_user_turn_stopped(bool enable_
     co_await BaseUserTurnStopStrategy::report_user_turn_stopped(enable_user_speaking_frames, confirms_speculation);
     co_return;
   }
-  if (match_policy_->matches(speculation->text, text_)) {
+  auto committed = concatenate_aggregated_text(committed_parts_);
+  if (match_policy_->matches(speculation->text, committed)) {
     logger::debug("{}: eager end of turn held, keeping the speculative response", name());
     confirmed_ = speculation;
     // Inference already ran on the eager transcript; the UserStoppedSpeakingFrame this turn
@@ -476,7 +487,7 @@ Awaitable<void> EagerUserTurnStopStrategy::report_user_turn_stopped(bool enable_
     co_return;
   }
   logger::debug("{}: eager end of turn missed, discarding the speculative response (eager: [{}], committed: [{}])",
-                name(), speculation->text, text_);
+                name(), speculation->text, committed);
   confirmed_.reset();
   co_await cancel_user_turn_speculation();
   // The committed transcript needs an inference of its own, which the controller runs.
@@ -486,6 +497,7 @@ Awaitable<void> EagerUserTurnStopStrategy::report_user_turn_stopped(bool enable_
 Awaitable<void> EagerUserTurnStopStrategy::reset() {
   auto speculation = co_await take_speculation();
   confirmed_.reset();
+  committed_parts_.clear();
   co_await ExternalUserTurnStopStrategy::reset();
   if (speculation) {
     // The turn ended without resolving the speculation (stop watchdog, interruption, session
@@ -496,11 +508,10 @@ Awaitable<void> EagerUserTurnStopStrategy::reset() {
 }
 
 Awaitable<void> EagerUserTurnStopStrategy::speculate(const EagerTranscriptionFrame& frame) {
-  // Segments committed earlier in this turn are part of what the LLM sees, so of what the
-  // committed transcript is compared to.
-  UserTurnSpeculation speculation{text_ + frame.text};
+  UserTurnSpeculation speculation{frame.text};
   speculation_ = speculation;
   confirmed_.reset();
+  committed_parts_.clear();
   if (speculation_timeout_task_) co_await cancel_task(std::exchange(speculation_timeout_task_, nullptr));
   speculation_timeout_task_ = create_task(speculation_timeout_handler(++speculation_id_), "speculation_timeout");
   logger::debug("{}: speculating on eager end of turn: [{}]", name(), speculation.text);

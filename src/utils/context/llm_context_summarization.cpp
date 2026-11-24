@@ -191,7 +191,8 @@ std::string format_messages_for_summary(const json::array& messages) {
         text = json::serialize(*content);
       }
     }
-    if (!text.empty()) {
+    // A tool message is written once, as its TOOL_RESULT line below.
+    if (!text.empty() && role != "tool") {
       std::string upper = role;
       std::ranges::transform(upper, upper.begin(), [](unsigned char c) { return std::toupper(c); });
       add(upper + ": " + text);

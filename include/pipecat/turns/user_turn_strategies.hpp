@@ -10,6 +10,7 @@
 #include "pipecat/audio/turn/smart_turn.hpp"
 #include "pipecat/processors/frame_processor.hpp"
 #include "pipecat/utils/base_object.hpp"
+#include "pipecat/utils/string.hpp"
 
 #include "pipecat/version.hpp"
 
@@ -343,6 +344,8 @@ class EagerUserTurnStopStrategy : public ExternalUserTurnStopStrategy {
   std::shared_ptr<EagerMatchPolicy> match_policy_;
   double speculation_timeout_;
   std::optional<UserTurnSpeculation> speculation_;
+  // Transcripts committed since the last eager end of turn, which its prediction is checked against.
+  std::vector<TextPartForConcatenation> committed_parts_;
   uint64_t speculation_id_ = 0;
   Task speculation_timeout_task_;
   /// The speculation this turn end confirmed: other stop strategies may still be

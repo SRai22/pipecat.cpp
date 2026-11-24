@@ -20,6 +20,11 @@ struct TextPartForConcatenation {
 /// Joins text parts, adding spaces only where the parts don't carry them.
 std::string concatenate_aggregated_text(const std::vector<TextPartForConcatenation>& parts);
 
+/// Counts spoken words: whitespace-separated tokens, except that each Chinese or Japanese letter
+/// (ideograph, hiragana, katakana) counts as a word of its own, as those scripts have no spaces. Punctuation
+/// does not count, and a run of other characters in the same token (a Latin word, a number) is one word.
+int count_spoken_words(const std::string& text);
+
 /// Current UTC time as ISO 8601 with milliseconds, e.g. "2026-10-31T12:00:00.000Z".
 std::string time_now_iso8601();
 

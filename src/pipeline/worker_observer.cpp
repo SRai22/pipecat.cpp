@@ -20,12 +20,22 @@ void WorkerObserver::add_observer(std::shared_ptr<BaseObserver> observer) {
 
 Awaitable<void> WorkerObserver::remove_observer(const std::shared_ptr<BaseObserver>& observer) {
   for (auto it = proxies_.begin(); it != proxies_.end(); ++it) {
-    if ((*it)->observer == observer) {
-      auto proxy = std::move(*it);
-      proxies_.erase(it);
-      if (proxy->task) co_await cancel_task(proxy->task);
-      co_return;
+    if ((*it)->observer != observer) continue;
+    auto* proxy = it->get();
+    // Stops it receiving frames. An observer removing itself runs on its own task, which cannot be
+    // cancelled from inside: the task ends after the callback instead.
+    proxy->removed = true;
+    retired_.push_back(std::move(*it));
+    proxies_.erase(it);
+    if (proxy->task && running_proxy_ != proxy) co_await cancel_task(std::exchange(proxy->task, nullptr));
+    try {
+      co_await observer->cleanup();
+    } catch (...) {
+      auto error = std::current_exception();
+      if (is_cancellation(error)) throw;
+      logger::error("{}: error cleaning up {}: {}", name(), observer->name(), exception_message(error));
     }
+    co_return;
   }
 }
 
@@ -38,9 +48,20 @@ Awaitable<void> WorkerObserver::setup(TaskManager& task_manager) {
 
 Awaitable<void> WorkerObserver::cleanup() {
   co_await BaseObserver::cleanup();
-  for (auto& p : proxies_) {
+  for (auto& p : retired_)
     if (p->task) co_await cancel_task(std::exchange(p->task, nullptr));
-    co_await p->observer->cleanup();
+  retired_.clear();
+  for (auto& p : proxies_)
+    if (p->task) co_await cancel_task(std::exchange(p->task, nullptr));
+  // Best effort: an observer that raises is logged and the rest are still cleaned up.
+  for (auto& p : proxies_) {
+    try {
+      co_await p->observer->cleanup();
+    } catch (...) {
+      auto error = std::current_exception();
+      if (is_cancellation(error)) throw;
+      logger::error("{}: error cleaning up {}: {}", name(), p->observer->name(), exception_message(error));
+    }
   }
 }
 
@@ -49,9 +70,10 @@ void WorkerObserver::start_proxy(Proxy& proxy) {
 }
 
 Awaitable<void> WorkerObserver::proxy_task_handler(Proxy* proxy) {
-  while (true) {
+  while (!proxy->removed) {
     auto item = co_await proxy->queue.get();
     std::exception_ptr error;
+    running_proxy_ = proxy;
     try {
       if (std::holds_alternative<PipelineStarted>(item)) {
         co_await proxy->observer->on_pipeline_started();
@@ -65,6 +87,7 @@ Awaitable<void> WorkerObserver::proxy_task_handler(Proxy* proxy) {
     } catch (...) {
       error = std::current_exception();
     }
+    if (running_proxy_ == proxy) running_proxy_ = nullptr;
     if (error) {
       if (is_cancellation(error)) std::rethrow_exception(error);
       logger::error("{}: observer {} raised: {}", name(), proxy->observer->name(), exception_message(error));
