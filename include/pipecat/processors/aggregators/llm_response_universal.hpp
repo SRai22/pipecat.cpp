@@ -218,6 +218,9 @@ class LLMAssistantAggregator : public LLMContextAggregator {
   /// Encodes the image into the context when it asks for that (`append_to_context`). Returns whether it did.
   Awaitable<bool> maybe_append_image_to_context(const UserImageRawFrame& frame);
   Awaitable<void> handle_text(const TextFrame& frame);
+  Awaitable<void> handle_marker_frame(const LLMMarkerFrame& frame);
+  /// Removes the turn-completion markers seen so far from an assistant transcript.
+  std::string strip_turn_completion_markers(std::string text) const;
   void update_function_call_result(const std::string& tool_call_id, const std::string& result);
   /// Whether an async call's final result goes into a developer message because the conversation moved on:
   /// a user or developer message follows its "started" placeholder, or the placeholder is gone.
@@ -228,6 +231,8 @@ class LLMAssistantAggregator : public LLMContextAggregator {
   std::unique_ptr<LLMContextSummarizer> summarizer_;
   std::string assistant_turn_start_timestamp_;
   bool assistant_turn_interrupted_ = false;
+  /// Markers seen on `LLMMarkerFrame`s: the only text stripped from the transcript.
+  std::set<std::string> seen_turn_markers_;
   // nullptr until FunctionCallInProgressFrame arrives for a started call.
   std::map<std::string, std::shared_ptr<FunctionCallInProgressFrame>> function_calls_in_progress_;
   // Images that answered a function call's image request, held until its result arrives.

@@ -11,6 +11,7 @@
 #include "pipecat/processors/aggregators/llm_context.hpp"
 #include "pipecat/expressive/instructions.hpp"
 #include "pipecat/services/ai_service.hpp"
+#include "pipecat/services/llm_extension.hpp"
 #include "pipecat/turns/speculation_gate.hpp"
 #include "pipecat/utils/network.hpp"
 
@@ -96,6 +97,17 @@ class LLMService : public AIService {
   const std::optional<std::string>& system_instruction() const { return options_.system_instruction; }
   void append_system_instruction(const std::string& instruction);
 
+  /// Attaches an extension. Returns false, and attaches nothing, if the service already has one of
+  /// its class or the extension belongs to another service.
+  bool add_extension(std::shared_ptr<LLMExtension> extension);
+  /// The attached extension of class `T`, or null.
+  template <typename T>
+  T* get_extension() const {
+    for (auto& e : extensions_)
+      if (auto* t = dynamic_cast<T*>(e.get())) return t;
+    return nullptr;
+  }
+
   /// Registers a handler for `function_name` ("" handles every function
   /// without its own handler).
   void register_function(const std::string& function_name, FunctionCallHandler handler,
@@ -125,6 +137,7 @@ class LLMService : public AIService {
 
   std::shared_ptr<ServiceMetadataFrame> service_metadata_frame() override;
   Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override;
+  /// Passes the frame through the extensions' `filter_push_frame`, closest first, then pushes what is left.
   Awaitable<void> push_frame(FramePtr frame, FrameDirection direction = FrameDirection::Downstream) override;
   Awaitable<void> cleanup() override;
 
@@ -157,6 +170,9 @@ class LLMService : public AIService {
   };
 
   Awaitable<void> handle_context_frame(std::shared_ptr<LLMContextFrame> frame);
+  /// Pushes through the extensions from `first` on, then out of the service.
+  Awaitable<void> push_filtered(size_t first, FramePtr frame, FrameDirection direction);
+  Awaitable<void> push_out(FramePtr frame, FrameDirection direction);
   Awaitable<void> handle_user_turn_response_cancel();
   void handle_tts_metadata(const TTSMetadataFrame& frame);
   std::optional<std::string> composed_system_instruction() const;
@@ -170,6 +186,8 @@ class LLMService : public AIService {
   Awaitable<void> timeout_function_call(std::shared_ptr<RunnerItem> runner);
 
   std::unique_ptr<BaseLLMAdapter> adapter_;
+  /// Ordered by `order()`, closest to the service first.
+  std::vector<std::shared_ptr<LLMExtension>> extensions_;
   /// Holds the response of a speculative inference until its turn is confirmed.
   SpeculationGate speculation_gate_;
   /// The instruction teaching the expression tags the TTS service performs, once known.

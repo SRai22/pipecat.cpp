@@ -1020,9 +1020,15 @@ struct ServiceUpdateSettingsFrame : ControlFrame {
   ProcessorRef service;  ///< Only this service applies it, if set.
   bool reach_inactive_services = false;
 };
+class LLMExtension;
+/// Builds an extension; called once per service that applies the frame, since an extension belongs to one.
+using LLMExtensionFactory = std::function<std::shared_ptr<LLMExtension>()>;
+
 struct LLMUpdateSettingsFrame : ServiceUpdateSettingsFrame {
   PIPECAT_FRAME(LLMUpdateSettingsFrame)
   using ServiceUpdateSettingsFrame::ServiceUpdateSettingsFrame;
+  /// Extensions to attach; one whose class the service already has is not attached again.
+  std::vector<LLMExtensionFactory> extensions;
 };
 struct TTSUpdateSettingsFrame : ServiceUpdateSettingsFrame {
   PIPECAT_FRAME(TTSUpdateSettingsFrame)

@@ -507,6 +507,13 @@ Awaitable<void> LLMAssistantAggregator::process_frame(FramePtr frame, FrameDirec
     co_await trigger_assistant_turn_stopped();
   } else if (auto* text = frame_cast<TextFrame>(frame)) {
     co_await handle_text(*text);
+  } else if (auto* marker = frame_cast<LLMMarkerFrame>(frame)) {
+    co_await handle_marker_frame(*marker);
+  } else if (auto* response = frame_cast<LLMMarkerResponseFrame>(frame)) {
+    // A reply dropped as silent records nothing; what the aggregation holds is a turn-completion
+    // marker pushed before the silent mark after it was read.
+    if (response->kind == "silent") aggregation_.clear();
+    co_await push_frame(frame, direction);
   } else if (is<LLMRunFrame>(frame)) {
     co_await push_context_frame(FrameDirection::Upstream);
   } else if (auto* a = frame_cast<LLMMessagesAppendFrame>(frame)) {
@@ -568,6 +575,33 @@ Awaitable<void> LLMAssistantAggregator::handle_text(const TextFrame& frame) {
   aggregation_.push_back({text, frame.includes_inter_frame_spaces});
 }
 
+Awaitable<void> LLMAssistantAggregator::handle_marker_frame(const LLMMarkerFrame& frame) {
+  seen_turn_markers_.insert(frame.marker);
+  if (frame.append_to_context_immediately) {
+    // The marker is the whole assistant turn (an incomplete-turn signal): a message of its own.
+    context_->add_message({{"role", "assistant"}, {"content", frame.marker}});
+    co_await push_context_frame();
+    auto ts = std::make_shared<LLMContextAssistantTimestampFrame>();
+    ts->timestamp = time_now_iso8601();
+    co_await push_frame(ts);
+    co_return;
+  }
+  // Part of the response in progress: written with its text as one message, "<marker> <response>".
+  aggregation_.push_back({frame.marker, false});
+}
+
+std::string LLMAssistantAggregator::strip_turn_completion_markers(std::string text) const {
+  bool found = false;
+  for (auto& marker : seen_turn_markers_) {
+    if (marker.empty()) continue;
+    for (size_t at = 0; (at = text.find(marker, at)) != std::string::npos;) {
+      text.erase(at, marker.size());
+      found = true;
+    }
+  }
+  return found ? trim(text) : text;
+}
+
 Awaitable<std::string> LLMAssistantAggregator::push_aggregation() {
   if (aggregation_.empty()) co_return std::string();
   auto aggregation = aggregation_string();
@@ -589,7 +623,7 @@ Awaitable<void> LLMAssistantAggregator::trigger_assistant_turn_stopped(bool inte
   if (assistant_turn_start_timestamp_.empty()) co_return;
   interrupted = interrupted || assistant_turn_interrupted_;
   assistant_turn_interrupted_ = false;
-  auto aggregation = co_await push_aggregation();
+  auto aggregation = strip_turn_completion_markers(co_await push_aggregation());
   auto ts = assistant_turn_start_timestamp_;
   co_await call_event_handler("on_assistant_turn_stopped", AssistantTurnStoppedMessage{aggregation, interrupted, ts});
   if (!aggregation.empty()) {

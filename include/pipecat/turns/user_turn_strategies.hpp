@@ -359,6 +359,23 @@ enum class StrategyMode {
   First,  ///< The first decision wins.
 };
 
+/// How a bot's list of strategies combines with the one a service recommends.
+enum class MergeMode {
+  Extend,   ///< The bot's strategies are added to the service's (or the defaults when none recommends any).
+  Replace,  ///< The bot's list is used on its own.
+};
+
+/// How the bot's strategies combine with a service's. Only the bot sets these; a service's
+/// recommendation contributes its lists.
+struct UserTurnStrategiesParams {
+  MergeMode start_merge_mode = MergeMode::Replace;
+  MergeMode stop_merge_mode = MergeMode::Replace;
+  /// Whether the bot's strategies replace both of a service's lists.
+  bool replaces_service_strategies() const {
+    return start_merge_mode == MergeMode::Replace && stop_merge_mode == MergeMode::Replace;
+  }
+};
+
 /// The start and stop strategies of a user aggregator.
 ///
 /// Defaults: start = [VAD, Transcription], stop = [SpeechTimeout].
@@ -368,8 +385,18 @@ struct UserTurnStrategies {
   StrategyMode start_mode = StrategyMode::First;
   StrategyMode stop_mode = StrategyMode::All;
 
+  /// What extending a service's lists adds: the strategies given, without the defaults filled in for a
+  /// list left out. Unset means the whole list. The factories that append a strategy set these.
+  std::optional<std::vector<std::shared_ptr<BaseUserTurnStartStrategy>>> start_extension;
+  std::optional<std::vector<std::shared_ptr<BaseUserTurnStopStrategy>>> stop_extension;
+
   /// Fills empty lists with the defaults.
   void apply_defaults();
+
+  /// Combines these strategies with the ones a service recommends (none: the defaults stand in).
+  /// Call it before `apply_defaults()`, or set the extensions, so what the bot gave is known.
+  UserTurnStrategies merge_with(const std::optional<UserTurnStrategies>& recommended,
+                                const UserTurnStrategiesParams& params) const;
 };
 
 /// The start strategies Pipecat uses by default: VAD, then transcription.

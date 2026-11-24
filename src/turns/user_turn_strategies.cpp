@@ -552,6 +552,25 @@ void UserTurnStrategies::apply_defaults() {
   if (stop.empty()) stop = {std::make_shared<SpeechTimeoutUserTurnStopStrategy>()};
 }
 
+UserTurnStrategies UserTurnStrategies::merge_with(const std::optional<UserTurnStrategies>& recommended,
+                                                  const UserTurnStrategiesParams& params) const {
+  auto merge = [](auto own, const auto& extension, MergeMode mode, const auto* recommended_list, auto defaults) {
+    if (mode == MergeMode::Replace) return own;
+    auto merged = recommended_list && !recommended_list->empty() ? *recommended_list : defaults();
+    const auto& added = extension ? *extension : own;
+    merged.insert(merged.end(), added.begin(), added.end());
+    return merged;
+  };
+  UserTurnStrategies out;
+  out.start = merge(start, start_extension, params.start_merge_mode, recommended ? &recommended->start : nullptr,
+                    [] { return std::vector<std::shared_ptr<BaseUserTurnStartStrategy>>{std::make_shared<VADUserTurnStartStrategy>(), std::make_shared<TranscriptionUserTurnStartStrategy>()}; });
+  out.stop = merge(stop, stop_extension, params.stop_merge_mode, recommended ? &recommended->stop : nullptr,
+                   [] { return std::vector<std::shared_ptr<BaseUserTurnStopStrategy>>{std::make_shared<SpeechTimeoutUserTurnStopStrategy>()}; });
+  out.start_mode = start_mode;
+  out.stop_mode = stop_mode;
+  return out;
+}
+
 UserTurnStrategies eager_user_turn_strategies(std::shared_ptr<EagerMatchPolicy> match_policy,
                                               double speculation_timeout, bool enable_interruptions) {
   UserTurnStrategies s;

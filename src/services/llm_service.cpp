@@ -1,8 +1,10 @@
 #include "pipecat/services/llm_service.hpp"
 
+#include <algorithm>
 #include <format>
 #include <set>
 #include <stdexcept>
+#include <typeinfo>
 
 #include "pipecat/pipeline/worker.hpp"
 #include "pipecat/utils/string.hpp"
@@ -59,9 +61,41 @@ std::shared_ptr<ServiceMetadataFrame> LLMService::service_metadata_frame() {
 }
 
 std::optional<std::string> LLMService::composed_system_instruction() const {
-  if (!expression_instruction_) return options_.system_instruction;
-  if (!options_.system_instruction || options_.system_instruction->empty()) return expression_instruction_;
-  return *options_.system_instruction + "\n\n" + *expression_instruction_;
+  std::optional<std::string> composed = options_.system_instruction;
+  auto append = [&](const std::optional<std::string>& part) {
+    if (!part || part->empty()) return;
+    composed = !composed || composed->empty() ? *part : *composed + "\n\n" + *part;
+  };
+  append(expression_instruction_);
+  for (auto& e : extensions_) append(e->system_instruction());
+  return composed;
+}
+
+bool LLMService::add_extension(std::shared_ptr<LLMExtension> extension) {
+  if (!extension) return false;
+  if (extension->service_) {
+    logger::warning("{}: not attaching an extension that belongs to another service", name());
+    return false;
+  }
+  for (auto& e : extensions_) {
+    if (typeid(*e) == typeid(*extension)) {
+      logger::warning("{}: already has a {}; the new one is not attached", name(), typeid(*extension).name());
+      return false;
+    }
+  }
+  extension->service_ = this;
+  // The extension pushes from its own layer outward. Its position is looked up per push, since
+  // extensions attached later may sit closer.
+  LLMExtension* raw = extension.get();
+  extension->push_ = [this, raw](FramePtr frame, FrameDirection direction) -> Awaitable<void> {
+    auto it = std::ranges::find_if(extensions_, [&](auto& e) { return e.get() == raw; });
+    co_await push_filtered(it == extensions_.end() ? 0 : static_cast<size_t>(it - extensions_.begin()) + 1,
+                           std::move(frame), direction);
+  };
+  // Among equal orders the one attached earlier stays closer.
+  auto at = std::ranges::upper_bound(extensions_, extension->order(), {}, [](auto& e) { return e->order(); });
+  extensions_.insert(at, std::move(extension));
+  return true;
 }
 
 void LLMService::handle_tts_metadata(const TTSMetadataFrame& frame) {
@@ -77,6 +111,11 @@ LLMInvocationParams LLMService::invocation_params(const LLMContext& context,
 
 Awaitable<void> LLMService::process_frame(FramePtr frame, FrameDirection direction) {
   co_await AIService::process_frame(frame, direction);
+  // Outside in: the extension farthest from the service sees the frame first.
+  {
+    auto layers = extensions_;
+    for (auto it = layers.rbegin(); it != layers.rend(); ++it) co_await (*it)->process_frame(frame, direction);
+  }
 
   if (auto* tts_metadata = frame_cast<TTSMetadataFrame>(frame); tts_metadata && options_.expression_policy)
     handle_tts_metadata(*tts_metadata);
@@ -102,7 +141,12 @@ Awaitable<void> LLMService::process_frame(FramePtr frame, FrameDirection directi
     co_await handle_context_frame(ctx);
   } else if (is<LLMUpdateSettingsFrame>(frame)) {
     auto* s = frame_cast<LLMUpdateSettingsFrame>(frame);
-    if (s->service && s->service != this) co_await push_frame(frame, direction);
+    if (s->service && s->service != this) {
+      co_await push_frame(frame, direction);
+    } else {
+      for (auto& make : s->extensions)
+        if (auto e = make()) add_extension(std::move(e));
+    }
   } else if (is<StartFrame>(frame)) {
     if (!options_.run_in_parallel && !sequential_runner_task_)
       sequential_runner_task_ = create_task(sequential_runner_handler(), "sequential_runner");
@@ -140,6 +184,21 @@ void LLMService::sync_registered_tool_handlers(const std::shared_ptr<ToolsSchema
 }
 
 Awaitable<void> LLMService::push_frame(FramePtr frame, FrameDirection direction) {
+  co_await push_filtered(0, std::move(frame), direction);
+}
+
+Awaitable<void> LLMService::push_filtered(size_t first, FramePtr frame, FrameDirection direction) {
+  // Depth first: each frame a layer returns goes through the remaining layers and out before the next.
+  if (first >= extensions_.size()) {
+    co_await push_out(std::move(frame), direction);
+    co_return;
+  }
+  auto layer = extensions_[first];
+  auto out = co_await layer->filter_push_frame(std::move(frame), direction);
+  for (auto& f : out) co_await push_filtered(first + 1, std::move(f), direction);
+}
+
+Awaitable<void> LLMService::push_out(FramePtr frame, FrameDirection direction) {
   if (skip_tts_) {
     if (auto* t = frame_cast<LLMTextFrame>(frame)) t->skip_tts = skip_tts_;
     if (auto* s = frame_cast<LLMFullResponseStartFrame>(frame)) s->skip_tts = skip_tts_;
