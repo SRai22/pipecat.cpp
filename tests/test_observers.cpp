@@ -4,6 +4,7 @@
 #include "pipecat/observers/error_observer.hpp"
 #include "pipecat/observers/bot_speech_observer.hpp"
 #include "pipecat/observers/function_call_observer.hpp"
+#include "pipecat/observers/service_metrics_observer.hpp"
 #include "pipecat/observers/speaking_observer.hpp"
 #include "pipecat/testing/utils.hpp"
 
@@ -270,6 +271,78 @@ BOOST_AUTO_TEST_CASE(bot_speech_observer_ends_speech_on_interruption_and_drops_t
   // "cut off" is the old reply's; uninterruptible text plays on; the next reply starts with TTSStartedFrame.
   BOOST_TEST(texts == (std::vector<std::string>{"first", "kept", "next"}));
   BOOST_TEST(ended == (std::vector<bool>{true, false}));
+}
+
+BOOST_AUTO_TEST_CASE(service_metrics_observer_reports_latency_and_usage_records) {
+  auto observer = std::make_shared<ServiceMetricsObserver>(counting_clock());
+  std::vector<ServiceLatencyRecord> latencies;
+  std::vector<ServiceUsageRecord> usages;
+  observer->add_event_handler("on_service_latency", [&](ServiceLatencyRecord r) { latencies.push_back(std::move(r)); });
+  observer->add_event_handler("on_service_usage", [&](ServiceUsageRecord r) { usages.push_back(std::move(r)); });
+
+  auto named = [](auto data, std::string processor, std::optional<std::string> model = std::nullopt) {
+    data->processor = std::move(processor);
+    data->model = std::move(model);
+    return std::static_pointer_cast<MetricsData>(data);
+  };
+  auto ttfb = std::make_shared<TTFBMetricsData>();
+  ttfb->value = 0.25;
+  auto ttfa = std::make_shared<TTFAMetricsData>();
+  ttfa->ttfa = 0.9;
+  ttfa->ttfb = 0.3;
+  ttfa->leading_silence = 0.1;
+  auto ttfat = std::make_shared<TTFATMetricsData>();
+  ttfat->ttfat = 1.5;
+  ttfat->ttfb = 0.5;
+  ttfat->thinking_time = 1.0;
+  auto processing = std::make_shared<ProcessingMetricsData>();
+  processing->value = 0.01;
+  auto llm = std::make_shared<LLMUsageMetricsData>();
+  llm->value.prompt_tokens = 10;
+  llm->value.completion_tokens = 5;
+  llm->value.total_tokens = 15;
+  llm->value.cache_read_input_tokens = 4;
+  llm->value.cache_read_input_audio_tokens = 2;
+  auto stt = std::make_shared<STTUsageMetricsData>();
+  stt->value.audio_seconds = 3.5;
+  auto tts = std::make_shared<TTSUsageMetricsData>();
+  tts->value = 42;
+
+  auto frame = std::make_shared<MetricsFrame>(std::vector<MetricsDataPtr>{
+      named(ttfb, "LLM#0", "gpt"), named(ttfa, "TTS#0"), named(ttfat, "LLM#0", "gpt"), named(processing, "LLM#0"),
+      named(llm, "LLM#0", "gpt"), named(stt, "STT#0"), named(tts, "TTS#0", "voice")});
+  run_sync(run_test(std::make_shared<Passer>(), {.frames_to_send = {frame, pause()}, .observers = {observer}}));
+
+  // Processing time is not reported; the other six metrics are, in order within each stream.
+  BOOST_REQUIRE(latencies.size() == 3);
+  BOOST_TEST(std::string(to_string(latencies[0].kind)) == "ttfb");
+  BOOST_TEST(latencies[0].seconds == 0.25);
+  BOOST_TEST(latencies[0].processor == "LLM#0");
+  BOOST_TEST(latencies[0].model.value_or("") == "gpt");
+  BOOST_TEST(!latencies[0].ttfb_secs.has_value());
+  BOOST_TEST((latencies[1].kind == ServiceLatencyKind::TTFA));
+  BOOST_TEST(latencies[1].seconds == 0.9);
+  BOOST_TEST(latencies[1].ttfb_secs.value_or(0) == 0.3);
+  BOOST_TEST(latencies[1].leading_silence_secs.value_or(0) == 0.1);
+  BOOST_TEST((latencies[2].kind == ServiceLatencyKind::TTFAT));
+  BOOST_TEST(latencies[2].seconds == 1.5);
+  BOOST_TEST(latencies[2].thinking_time_secs.value_or(0) == 1.0);
+  BOOST_TEST(!latencies[2].leading_silence_secs.has_value());
+
+  BOOST_REQUIRE(usages.size() == 3);
+  BOOST_TEST((usages[0].kind == ServiceUsageKind::LLM));
+  BOOST_TEST(usages[0].prompt_tokens.value_or(0) == 10);
+  BOOST_TEST(usages[0].total_tokens.value_or(0) == 15);
+  BOOST_TEST(usages[0].cache_read_input_tokens.value_or(0) == 4);
+  BOOST_TEST(usages[0].cache_read_input_audio_tokens.value_or(0) == 2);
+  BOOST_TEST(!usages[0].reasoning_tokens.has_value());
+  BOOST_TEST(!usages[0].characters.has_value());
+  BOOST_TEST((usages[1].kind == ServiceUsageKind::STT));
+  BOOST_TEST(usages[1].audio_seconds.value_or(0) == 3.5);
+  BOOST_TEST((usages[2].kind == ServiceUsageKind::TTS));
+  BOOST_TEST(usages[2].characters.value_or(0) == 42);
+  BOOST_TEST(usages[2].model.value_or("") == "voice");
+  BOOST_TEST(std::string(to_string(usages[2].kind)) == "tts");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

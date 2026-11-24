@@ -24,6 +24,14 @@ json::object TTFAMetricsData::to_json() const {
   return o;
 }
 
+json::object TTFATMetricsData::to_json() const {
+  auto o = MetricsData::to_json();
+  o["ttfat"] = ttfat;
+  o["ttfb"] = ttfb;
+  o["thinking_time"] = thinking_time;
+  return o;
+}
+
 json::object ProcessingMetricsData::to_json() const {
   auto o = MetricsData::to_json();
   o["value"] = value;
