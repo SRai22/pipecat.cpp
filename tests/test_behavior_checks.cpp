@@ -106,14 +106,32 @@ BOOST_AUTO_TEST_CASE(a_custom_control_frame_pushed_upstream_reaches_the_processo
   BOOST_TEST(count_in<TextFrame>(result.down) == 1u);
 }
 
-BOOST_AUTO_TEST_CASE(a_tts_turn_with_text_but_no_audio_does_not_hold_up_the_response_end_and_raises_no_error) {
+BOOST_AUTO_TEST_CASE(a_tts_turn_with_text_but_no_audio_does_not_hold_up_the_response_end_and_reports_one_silent_context) {
   auto tts = std::make_shared<SilentTTSService>();
   auto result = run_sync(run_test(
       tts, {.frames_to_send = {std::make_shared<LLMFullResponseStartFrame>(), std::make_shared<LLMTextFrame>("Hello there."),
                                std::make_shared<LLMFullResponseEndFrame>(), std::make_shared<SleepFrame>(1.0)}}));
   BOOST_TEST(count_in<LLMFullResponseEndFrame>(result.down) == 1u);
   BOOST_TEST(count_in<TTSAudioRawFrame>(result.down) == 0u);
-  BOOST_TEST(count_in<ErrorFrame>(result.up) == 0u);  // as Python 1.7.0 without pause_frame_processing
+  // The text was never spoken, so it is not added to the context.
+  BOOST_TEST(count_in<TTSTextFrame>(result.down) == 0u);
+  // A single silent context is a recoverable error: the service stays usable.
+  BOOST_TEST(count_in<ErrorFrame>(result.up) == 1u);
+  BOOST_TEST(tts->is_usable());
+}
+
+BOOST_AUTO_TEST_CASE(three_silent_contexts_in_a_row_make_the_service_unusable) {
+  auto tts = std::make_shared<SilentTTSService>();
+  std::vector<FramePtr> frames;
+  for (int i = 0; i < 3; ++i) {
+    frames.push_back(std::make_shared<LLMFullResponseStartFrame>());
+    frames.push_back(std::make_shared<LLMTextFrame>("Hello there."));
+    frames.push_back(std::make_shared<LLMFullResponseEndFrame>());
+    frames.push_back(std::make_shared<SleepFrame>(0.6));
+  }
+  auto result = run_sync(run_test(tts, {.frames_to_send = std::move(frames)}));
+  BOOST_TEST(count_in<ErrorFrame>(result.up) == 3u);
+  BOOST_TEST(!tts->is_usable());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

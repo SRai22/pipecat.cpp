@@ -40,6 +40,9 @@ struct TTSServiceOptions {
   bool push_text_frames = true;
   /// Idle time after which a streaming context is considered finished.
   double stop_frame_timeout_s = 3.0;
+  /// Consecutive contexts that may complete with no audio before the service is reported unable to do its
+  /// job (0 disables the check).
+  int max_consecutive_zero_audio_contexts = 3;
   /// Expressive conversation: perform the expression tags (`<<warm>>`, `[[laugh]]`, `^^word^^`) the
   /// LLM writes, as far as the service's expression adapter allows, and tell the LLM which tags to
   /// write. Off by default: tags are then spoken as written.
@@ -94,7 +97,8 @@ class TTSService : public AIService {
 
  protected:
   bool is_own_settings_frame(const FramePtr& frame) const override { return is<TTSUpdateSettingsFrame>(frame); }
-  Awaitable<void> speak_text(const std::string& text, const std::string& text_type, bool append_to_context);
+  Awaitable<void> speak_text(const std::string& text, const std::string& text_type, bool append_to_context,
+                             bool interruptible = true);
   Awaitable<void> finish_turn();
   Awaitable<void> handle_interruption();
 
@@ -109,12 +113,17 @@ class TTSService : public AIService {
     bool started = false;  ///< TTSStartedFrame pushed.
     bool append_to_context = true;
     bool received_audio = false;
+    /// False for speech an interruption must not cut (an uninterruptible TTSSpeakFrame).
+    bool interruptible = true;
+    /// The first byte of a 16-bit sample split across two audio chunks, carried to the next.
+    std::string carry;
   };
   // A frame to push, a context to drain, or an event to set once everything before it is out.
   using OutputItem = std::variant<FramePtr, std::shared_ptr<AudioContext>, std::shared_ptr<Event>>;
 
   Awaitable<void> enqueue_frame(FramePtr frame);
-  std::shared_ptr<AudioContext> ensure_turn_context(bool append_to_context);
+  std::shared_ptr<AudioContext> ensure_turn_context(bool append_to_context, bool interruptible);
+  Awaitable<void> record_context_audio_outcome(const std::string& context_id, bool received_audio);
   Awaitable<void> output_task_handler();
   Awaitable<void> drain_context(std::shared_ptr<AudioContext> ctx);
   void start_output_task();
@@ -124,6 +133,7 @@ class TTSService : public AIService {
   SimpleTextAggregator aggregator_;
   std::optional<std::string> turn_context_id_;
   bool llm_turn_active_ = false;  ///< Between LLMFullResponseStart and End.
+  int consecutive_zero_audio_contexts_ = 0;
   std::map<std::string, std::shared_ptr<AudioContext>> contexts_;
   Queue<OutputItem> output_queue_;
   Task output_task_;

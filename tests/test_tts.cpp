@@ -2,6 +2,7 @@
 
 #include "pipecat/services/tts_service.hpp"
 #include "pipecat/testing/utils.hpp"
+#include "pipecat/utils/string.hpp"
 
 using namespace pipecat;
 namespace json = boost::json;
@@ -162,6 +163,56 @@ BOOST_AUTO_TEST_CASE(plain_text_then_llm_response_both_play) {
   }
   BOOST_TEST(audio >= 3);
   BOOST_TEST(end_seen);
+}
+
+/// Sends audio in chunks that split a 16-bit sample.
+class OddChunkTTSService : public TTSService {
+ public:
+  OddChunkTTSService() : TTSService(json::object{}, {}, "OddChunkTTSService") {}
+  Awaitable<void> run_tts(const std::string&, const std::string& context_id) override {
+    co_await append_audio(context_id, std::string(3, '\1'));
+    co_await append_audio(context_id, std::string(3, '\2'));
+  }
+};
+
+BOOST_AUTO_TEST_CASE(audio_frames_carry_whole_samples) {
+  auto tts = std::make_shared<OddChunkTTSService>();
+  auto result = run_sync(run_test(tts, {.frames_to_send = {std::make_shared<TTSSpeakFrame>("Hello."),
+                                                           std::make_shared<SleepFrame>(0.3)}}));
+  size_t total = 0;
+  for (auto& f : result.down)
+    if (auto* a = frame_cast<TTSAudioRawFrame>(f)) {
+      BOOST_TEST(a->audio.size() % 2 == 0u);
+      total += a->audio.size();
+    }
+  BOOST_TEST(total == 6u);
+}
+
+namespace {
+size_t audio_frames_after_interruption(bool interruptible) {
+  auto tts = std::make_shared<MockStreamingTTSService>();
+  auto speak = std::make_shared<TTSSpeakFrame>("Hello there.");
+  speak->interruptible = interruptible;
+  // The interruption lands before the provider's audio does.
+  auto result = run_sync(run_test(tts, {.frames_to_send = {speak, std::make_shared<SleepFrame>(0.02),
+                                                           std::make_shared<InterruptionFrame>(),
+                                                           std::make_shared<SleepFrame>(0.6)}}));
+  size_t audio = 0;
+  for (auto& f : result.down) audio += is<TTSAudioRawFrame>(f);
+  return audio;
+}
+}  // namespace
+
+BOOST_AUTO_TEST_CASE(uninterruptible_speech_survives_an_interruption) {
+  BOOST_TEST(audio_frames_after_interruption(false) == 1u);
+  BOOST_TEST(audio_frames_after_interruption(true) == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(numbered_list_marker_stays_with_its_item) {
+  std::string text = "1. Take a walk. Then rest.";
+  BOOST_TEST(text.substr(0, match_endofsentence(text)) == "1. Take a walk.");
+  std::string second = "Steps:\n2. Take a walk. Then rest.";
+  BOOST_TEST(second.substr(0, match_endofsentence(second)) == "Steps:\n2. Take a walk.");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

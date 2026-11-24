@@ -67,13 +67,13 @@ bool is_closing(char c) { return c == '"' || c == '\'' || c == ')' || c == ']'; 
 
 /// Whether the '.' at `pos` ends a numbered-list marker ("1. ") at the start of a line, which stays with its item.
 bool is_list_marker_period(std::string_view text, size_t pos) {
-  if (pos + 1 >= text.size() || (text[pos + 1] != ' ' && text[pos + 1] != '	')) return false;
+  auto blank = [](char c) { return c == ' ' || c == '\t'; };
+  if (pos + 1 >= text.size() || !blank(text[pos + 1])) return false;
   size_t digits = pos;
   while (digits > 0 && std::isdigit(static_cast<unsigned char>(text[digits - 1]))) --digits;
   if (digits == pos) return false;
-  while (digits > 0 && (text[digits - 1] == ' ' || text[digits - 1] == '	')) --digits;
-  return digits == 0 || text[digits - 1] == '
-';
+  while (digits > 0 && blank(text[digits - 1])) --digits;
+  return digits == 0 || text[digits - 1] == '\n';
 }
 
 /// Whether the '.' at `pos` ends a sentence rather than an abbreviation or number.

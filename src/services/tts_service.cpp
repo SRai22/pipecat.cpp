@@ -63,7 +63,20 @@ bool TTSService::audio_context_available(const std::string& context_id) const { 
 Awaitable<void> TTSService::append_to_audio_context(const std::string& context_id, FramePtr frame) {
   auto it = contexts_.find(context_id);
   if (it == contexts_.end()) co_return;  // Interrupted or already closed.
-  it->second->frames.put_nowait(std::move(frame));
+  auto& ctx = *it->second;
+  if (auto* audio = frame_cast<TTSAudioRawFrame>(frame)) {
+    // Whole 16-bit samples per frame: a split sample waits for the rest of it.
+    audio->audio = ctx.carry + audio->audio;
+    ctx.carry.clear();
+    if (audio->audio.size() % 2) {
+      ctx.carry = audio->audio.substr(audio->audio.size() - 1);
+      audio->audio.pop_back();
+    }
+    if (audio->audio.empty()) co_return;
+  }
+  // Frames of uninterruptible speech survive an interruption too.
+  frame->interruptible = frame->interruptible && ctx.interruptible;
+  ctx.frames.put_nowait(std::move(frame));
 }
 
 Awaitable<void> TTSService::append_audio(const std::string& context_id, std::string pcm) {
@@ -95,15 +108,17 @@ Awaitable<void> TTSService::wait_output_drained() {
   co_await ev->wait();
 }
 
-std::shared_ptr<TTSService::AudioContext> TTSService::ensure_turn_context(bool append_to_context) {
+std::shared_ptr<TTSService::AudioContext> TTSService::ensure_turn_context(bool append_to_context, bool interruptible) {
   if (!turn_context_id_) turn_context_id_ = create_context_id();
   auto& ctx = contexts_[*turn_context_id_];
   if (!ctx) {
     ctx = std::make_shared<AudioContext>();
     ctx->id = *turn_context_id_;
     ctx->append_to_context = append_to_context;
+    ctx->interruptible = interruptible;
     auto started = std::make_shared<TTSStartedFrame>(ctx->id);
     started->append_to_context = append_to_context;
+    started->interruptible = interruptible;
     ctx->frames.put_nowait(started);
     ctx->started = true;
     output_queue_.put_nowait(ctx);
@@ -111,17 +126,18 @@ std::shared_ptr<TTSService::AudioContext> TTSService::ensure_turn_context(bool a
   return ctx;
 }
 
-Awaitable<void> TTSService::speak_text(const std::string& text, const std::string& text_type, bool append_to_context) {
+Awaitable<void> TTSService::speak_text(const std::string& text, const std::string& text_type, bool append_to_context,
+                                       bool interruptible) {
   auto prepared = trim(text);
-  std::string shown = text;
+  std::string shown = prepared;
   if (options_.expressive && expression_formatter_.capabilities()) {
     // The service speaks the words in the markup it understands; clients are shown the words alone.
     auto segments = expression_formatter_.parse(text);
-    shown = ExpressionFormatter::shown_text(segments);
+    shown = trim(ExpressionFormatter::shown_text(segments));
     prepared = expression_formatter_.format(segments);
   }
   if (prepared.empty()) co_return;
-  auto ctx = ensure_turn_context(append_to_context);
+  auto ctx = ensure_turn_context(append_to_context, interruptible);
   auto context_id = ctx->id;
   logger::debug("{}: Generating TTS [{}]", name(), prepared);
   co_await call_event_handler("on_tts_request", context_id, prepared);
@@ -144,6 +160,7 @@ Awaitable<void> TTSService::speak_text(const std::string& text, const std::strin
     t->context_id = context_id;
     t->will_be_spoken = true;
     t->append_to_context = append_to_context;
+    t->interruptible = interruptible;
     co_await append_to_audio_context(context_id, t);
   }
 }
@@ -159,19 +176,43 @@ Awaitable<void> TTSService::finish_turn() {
 }
 
 Awaitable<void> TTSService::handle_interruption() {
-  if (output_task_) co_await cancel_task(std::exchange(output_task_, nullptr));
-  for (auto& [id, ctx] : std::map(contexts_)) co_await on_audio_context_interrupted(id);
-  contexts_.clear();
-  // Someone may be waiting for the output to drain (an EndFrame): it now has.
-  for (auto& item : output_queue_.items())
-    if (auto* ev = std::get_if<std::shared_ptr<Event>>(&item)) (*ev)->set();
+  // Uninterruptible speech keeps playing: only interruptible contexts and queued frames are dropped.
+  bool playing_interruptible = !current_context_ || current_context_->interruptible;
+  bool restart_output = false;
+  if (output_task_ && playing_interruptible) {
+    co_await cancel_task(std::exchange(output_task_, nullptr));
+    restart_output = true;
+  }
+  for (auto& [id, ctx] : std::map(contexts_)) {
+    if (!ctx->interruptible) continue;
+    // A failing hook must not leave the other contexts, or the output task, unhandled.
+    try {
+      co_await on_audio_context_interrupted(id);
+    } catch (...) {
+      auto error = std::current_exception();
+      if (is_cancellation(error)) std::rethrow_exception(error);
+      logger::warning("{} on_audio_context_interrupted failed for {}: {}", name(), id, exception_message(error));
+    }
+    contexts_.erase(id);
+  }
+  std::vector<OutputItem> kept;
+  for (auto& item : output_queue_.items()) {
+    if (auto* f = std::get_if<FramePtr>(&item)) {
+      if (!(*f)->interruptible) kept.push_back(item);
+    } else if (auto* c = std::get_if<std::shared_ptr<AudioContext>>(&item)) {
+      if (!(*c)->interruptible) kept.push_back(item);
+    } else {
+      kept.push_back(item);  // Events are set when reached, once the uninterruptible items ahead are out.
+    }
+  }
   output_queue_.clear();
-  current_context_.reset();
+  for (auto& item : kept) output_queue_.put_nowait(std::move(item));
+  if (playing_interruptible) current_context_.reset();
   aggregator_.reset();
   expression_formatter_.reset();
   turn_context_id_.reset();
   llm_turn_active_ = false;
-  start_output_task();
+  if (restart_output || !output_task_) start_output_task();
 }
 
 Awaitable<void> TTSService::process_frame(FramePtr frame, FrameDirection direction) {
@@ -205,7 +246,7 @@ Awaitable<void> TTSService::process_frame(FramePtr frame, FrameDirection directi
   } else if (auto* speak = frame_cast<TTSSpeakFrame>(frame)) {
     // Spoken as a turn of its own, even in the middle of an LLM response.
     auto saved = std::exchange(turn_context_id_, std::nullopt);
-    co_await speak_text(speak->text, speak->text_type, speak->append_to_context);
+    co_await speak_text(speak->text, speak->text_type, speak->append_to_context, speak->interruptible);
     co_await finish_turn();
     turn_context_id_ = saved;
   } else if (text && !skip && !is_any<TranscriptionFrame, InterimTranscriptionFrame, EagerTranscriptionFrame>(frame) &&
@@ -255,6 +296,9 @@ Awaitable<void> TTSService::output_task_handler() {
 
 Awaitable<void> TTSService::drain_context(std::shared_ptr<AudioContext> ctx) {
   current_context_ = ctx;
+  // Spoken text is queued as soon as it is sent for synthesis, often before its audio, and only belongs in
+  // the context once audio shows it was spoken. Frames queued behind it wait too, to keep their order.
+  std::vector<FramePtr> held;
   while (true) {
     FramePtr frame;
     bool timed_out = false;
@@ -270,18 +314,63 @@ Awaitable<void> TTSService::drain_context(std::shared_ptr<AudioContext> ctx) {
       break;
     }
     if (!frame) break;
+    bool is_audio = is<TTSAudioRawFrame>(frame);
+    if (!ctx->received_audio && !is_audio && !is<TTSStoppedFrame>(frame) &&
+        (is<TTSTextFrame>(frame) || !held.empty())) {
+      held.push_back(std::move(frame));
+      continue;
+    }
     if (auto* audio = frame_cast<TTSAudioRawFrame>(frame)) {
       if (!ctx->received_audio) {
         ctx->received_audio = true;
         co_await stop_ttfb_metrics();
+        for (auto& f : std::exchange(held, {})) co_await push_frame(f);
       }
       co_await process_ttfa_metrics(*audio);
     }
     co_await push_frame(frame);
   }
-  if (ctx->started) co_await push_frame(std::make_shared<TTSStoppedFrame>(ctx->id));
-  contexts_.erase(ctx->id);
+  // Text of a context that produced no audio was never spoken: it is dropped, the rest pushed.
+  std::string dropped;
+  for (auto& f : held) {
+    if (auto* t = frame_cast<TTSTextFrame>(f)) {
+      dropped += t->text;
+    } else {
+      co_await push_frame(f);
+    }
+  }
+  if (!dropped.empty())
+    logger::warning("{} audio context {} produced no audio, not adding [{}] to the context", name(), ctx->id, dropped);
+  if (ctx->started) {
+    auto stopped = std::make_shared<TTSStoppedFrame>(ctx->id);
+    stopped->interruptible = ctx->interruptible;
+    co_await push_frame(stopped);
+  }
+  auto context_id = ctx->id;
+  bool received_audio = ctx->received_audio;
+  contexts_.erase(context_id);
   current_context_.reset();
+  co_await record_context_audio_outcome(context_id, received_audio);
+}
+
+Awaitable<void> TTSService::record_context_audio_outcome(const std::string& context_id, bool received_audio) {
+  if (received_audio) {
+    consecutive_zero_audio_contexts_ = 0;
+    co_return;
+  }
+  // An unusable service says nothing new with its silent contexts.
+  if (!is_usable()) co_return;
+  ++consecutive_zero_audio_contexts_;
+  logger::warning("{} audio context {} completed with no audio ({} in a row)", name(), context_id,
+                  consecutive_zero_audio_contexts_);
+  if (options_.max_consecutive_zero_audio_contexts &&
+      consecutive_zero_audio_contexts_ >= options_.max_consecutive_zero_audio_contexts) {
+    co_await push_error(std::format("{} consecutive TTS contexts completed with no audio", consecutive_zero_audio_contexts_),
+                        nullptr, false, std::nullopt, true);
+  } else {
+    // A single silent context says nothing about whether the service will speak again.
+    co_await push_error(std::format("TTS context {} completed with no audio", context_id));
+  }
 }
 
 }  // namespace pipecat
