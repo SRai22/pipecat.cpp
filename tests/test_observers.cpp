@@ -1,0 +1,186 @@
+// ErrorObserver and FunctionCallObserver.
+#include <boost/test/unit_test.hpp>
+
+#include "pipecat/observers/error_observer.hpp"
+#include "pipecat/observers/function_call_observer.hpp"
+#include "pipecat/testing/utils.hpp"
+
+using namespace pipecat;
+namespace json = boost::json;
+
+namespace {
+
+/// Passes frames on. On a TextFrame it reports an error: through `push_error` ("report"), or as a frame
+/// assembled by hand ("raw").
+class Passer : public FrameProcessor {
+ public:
+  explicit Passer(std::string mode = "") : FrameProcessor({}, "Passer"), mode_(std::move(mode)) {}
+  Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override {
+    co_await FrameProcessor::process_frame(frame, direction);
+    if (auto* text = frame_cast<TextFrame>(frame)) {
+      if (mode_ == "report")
+        co_await push_error(text->text, std::make_exception_ptr(std::runtime_error("x")), false,
+                            ErrorCategory::RateLimit);
+      else if (mode_ == "raw")
+        co_await push_frame(std::make_shared<ErrorFrame>(text->text), FrameDirection::Upstream);
+      co_return;
+    }
+    co_await push_frame(frame, direction);
+  }
+
+ private:
+  std::string mode_;
+};
+
+std::function<double()> counting_clock() {
+  auto t = std::make_shared<double>(100.0);
+  return [t] { return *t += 1.0; };
+}
+
+FramePtr pause() { return std::make_shared<SleepFrame>(0.05); }
+
+const FunctionCallEvent* find(const std::vector<FunctionCallEvent>& events, FunctionCallEventKind kind,
+                              const std::string& id) {
+  for (auto& e : events)
+    if (e.kind == kind && e.tool_call_id == id) return &e;
+  return nullptr;
+}
+
+std::vector<FunctionCallEvent> run_calls(bool include_arguments, bool include_results) {
+  auto observer = std::make_shared<FunctionCallObserver>(include_arguments, include_results, counting_clock());
+  std::vector<FunctionCallEvent> events;
+  observer->add_event_handler("on_function_call_event", [&](FunctionCallEvent e) { events.push_back(std::move(e)); });
+
+  auto started = std::make_shared<FunctionCallsStartedFrame>();
+  for (auto id : {"c1", "c2"}) {
+    FunctionCallFromLLM call;
+    call.function_name = std::string("fn_") + id;
+    call.tool_call_id = id;
+    call.arguments = json::object{{"city", "Paris"}};
+    started->function_calls.push_back(std::move(call));
+  }
+  auto progress = std::make_shared<FunctionCallInProgressFrame>();
+  progress->function_name = "fn_c1";
+  progress->tool_call_id = "c1";
+  progress->group_id = "g1";
+  progress->cancel_on_interruption = true;
+  progress->arguments = json::object{{"city", "Paris"}};
+  auto result = std::make_shared<FunctionCallResultFrame>();
+  result->function_name = "fn_c1";
+  result->tool_call_id = "c1";
+  result->result = json::object{{"temp", 21}};
+  auto partial = std::make_shared<FunctionCallResultFrame>();
+  partial->function_name = "fn_c1";
+  partial->tool_call_id = "c1";
+  partial->properties = FunctionCallResultProperties{.is_final = false};
+  auto timeout = std::make_shared<FunctionCallCancelFrame>();
+  timeout->function_name = "fn_c2";
+  timeout->tool_call_id = "c2";
+  timeout->run_llm = true;
+
+  run_sync(run_test(std::make_shared<Passer>(),
+                    {.frames_to_send = {started, pause(), progress, pause(), partial, pause(), result, pause(), timeout,
+                                        pause()},
+                     .observers = {observer}}));
+  return events;
+}
+
+}  // namespace
+
+BOOST_AUTO_TEST_SUITE(observers)
+
+BOOST_AUTO_TEST_CASE(error_observer_reports_an_error_where_it_is_raised) {
+  auto observer = std::make_shared<ErrorObserver>(counting_clock());
+  std::vector<ErrorEvent> events;
+  observer->add_event_handler("on_error", [&](ErrorEvent e) { events.push_back(std::move(e)); });
+  run_sync(run_test(std::make_shared<Passer>("report"),
+                    {.frames_to_send = {std::make_shared<TextFrame>("rate limited"), pause()}, .observers = {observer}}));
+  BOOST_REQUIRE(!events.empty());
+  BOOST_TEST(events[0].message == "rate limited");
+  BOOST_TEST((events[0].category == ErrorCategory::RateLimit));
+  BOOST_TEST(events[0].exception_type.value_or("") == "runtime_error");
+  BOOST_TEST(events[0].processor == "Passer#0");
+  BOOST_TEST(events[0].processor_usable);
+  BOOST_TEST(events[0].timestamp == 101.0);
+  // Reported once, though the frame is pushed again by each processor on its way upstream.
+  BOOST_TEST(events.size() == 1);
+}
+
+BOOST_AUTO_TEST_CASE(error_observer_attributes_a_hand_made_error_to_the_pushing_processor) {
+  auto observer = std::make_shared<ErrorObserver>();
+  std::vector<ErrorEvent> events;
+  observer->add_event_handler("on_error", [&](ErrorEvent e) { events.push_back(std::move(e)); });
+  run_sync(run_test(std::make_shared<Passer>("raw"),
+                    {.frames_to_send = {std::make_shared<TextFrame>("odd"), pause()}, .observers = {observer}}));
+  BOOST_REQUIRE(!events.empty());
+  BOOST_TEST((events[0].category == ErrorCategory::Unknown));
+  BOOST_TEST(!events[0].exception_type.has_value());
+  BOOST_TEST(events[0].processor.starts_with("Passer"));
+  BOOST_TEST(events[0].timestamp > 1e9);  // the system clock, by default
+}
+
+BOOST_AUTO_TEST_CASE(function_call_observer_reports_each_moment) {
+  auto events = run_calls(true, false);
+  auto* s1 = find(events, FunctionCallEventKind::Started, "c1");
+  auto* s2 = find(events, FunctionCallEventKind::Started, "c2");
+  BOOST_REQUIRE(s1 && s2);
+  BOOST_TEST(s1->function_name == "fn_c1");
+  BOOST_REQUIRE(s1->arguments.has_value());
+  BOOST_TEST(s1->arguments->as_object().at("city").as_string() == "Paris");
+  BOOST_TEST(s1->timestamp == s2->timestamp);  // one frame, one moment
+
+  auto* p = find(events, FunctionCallEventKind::InProgress, "c1");
+  BOOST_REQUIRE(p);
+  BOOST_TEST(p->group_id.value_or("") == "g1");
+  BOOST_TEST(p->blocking.value_or(false));
+  BOOST_TEST(p->started_at.value_or(0) == s1->timestamp);
+
+  auto* done = find(events, FunctionCallEventKind::Completed, "c1");
+  BOOST_REQUIRE(done);
+  BOOST_TEST(done->in_progress_at.value_or(0) == p->timestamp);
+  BOOST_TEST(!done->result.has_value());  // results are off by default
+
+  // A progress report that is not final settles nothing: one Completed in all.
+  int completed = 0;
+  for (auto& e : events) completed += e.kind == FunctionCallEventKind::Completed;
+  BOOST_TEST(completed == 1);
+
+  // Inference asked for by the cancel means the deadline settled it.
+  auto* timed_out = find(events, FunctionCallEventKind::TimedOut, "c2");
+  BOOST_REQUIRE(timed_out);
+  BOOST_TEST(!timed_out->in_progress_at.has_value());  // it never ran
+  BOOST_TEST(std::string(to_string(timed_out->kind)) == "function_call_timed_out");
+}
+
+BOOST_AUTO_TEST_CASE(function_call_observer_leaves_out_arguments_and_includes_results_on_request) {
+  auto events = run_calls(false, true);
+  BOOST_REQUIRE(find(events, FunctionCallEventKind::Started, "c1"));
+  BOOST_TEST(!find(events, FunctionCallEventKind::Started, "c1")->arguments.has_value());
+  BOOST_TEST(!find(events, FunctionCallEventKind::InProgress, "c1")->arguments.has_value());
+  auto* done = find(events, FunctionCallEventKind::Completed, "c1");
+  BOOST_REQUIRE(done && done->result.has_value());
+  BOOST_TEST(done->result->as_object().at("temp").as_int64() == 21);
+}
+
+BOOST_AUTO_TEST_CASE(a_failed_call_carries_its_error_and_no_result) {
+  auto observer = std::make_shared<FunctionCallObserver>(true, true, counting_clock());
+  std::vector<FunctionCallEvent> events;
+  observer->add_event_handler("on_function_call_event", [&](FunctionCallEvent e) { events.push_back(std::move(e)); });
+  auto failed = std::make_shared<FunctionCallResultFrame>();
+  failed->function_name = "fn";
+  failed->tool_call_id = "c9";
+  failed->result = json::object{{"x", 1}};
+  failed->error = "handler raised";
+  auto cancelled = std::make_shared<FunctionCallCancelFrame>();
+  cancelled->function_name = "fn";
+  cancelled->tool_call_id = "c10";
+  run_sync(run_test(std::make_shared<Passer>(),
+                    {.frames_to_send = {failed, pause(), cancelled, pause()}, .observers = {observer}}));
+  auto* f = find(events, FunctionCallEventKind::Failed, "c9");
+  BOOST_REQUIRE(f);
+  BOOST_TEST(f->error.value_or("") == "handler raised");
+  BOOST_TEST(!f->result.has_value());
+  BOOST_TEST(find(events, FunctionCallEventKind::Cancelled, "c10") != nullptr);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
