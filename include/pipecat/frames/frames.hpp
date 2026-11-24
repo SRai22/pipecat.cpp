@@ -541,7 +541,8 @@ struct CancelFrame : SystemFrame {
 
 struct ErrorFrame : SystemFrame {
   PIPECAT_FRAME(ErrorFrame)
-  explicit ErrorFrame(std::string error = {}) : error(std::move(error)) {}
+  /// Credentials the message quotes are masked (`redact_secrets`).
+  explicit ErrorFrame(std::string error = {});
   std::string to_string() const override;
   std::string error;
   /// Deprecated since 1.8.0 in Python; still cancels the pipeline.

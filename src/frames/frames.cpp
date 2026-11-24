@@ -7,6 +7,7 @@
 #include <unordered_map>
 
 #include "pipecat/processors/frame_processor.hpp"
+#include "pipecat/utils/security/redaction.hpp"
 
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
@@ -218,6 +219,8 @@ AudioRawFrame::AudioRawFrame(std::string audio_, int sample_rate_, int num_chann
 std::string TextFrame::to_string() const {
   return std::format("{}(pts: {}, text: [{}])", name(), pts ? std::to_string(*pts) : "None", text);
 }
+
+ErrorFrame::ErrorFrame(std::string error) : error(redact_secrets(error)) {}
 
 std::string ErrorFrame::to_string() const {
   return std::format("{}(error: {}, fatal: {})", name(), error, fatal);

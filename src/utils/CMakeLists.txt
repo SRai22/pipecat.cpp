@@ -6,6 +6,7 @@ target_sources(pipecat PRIVATE
   image.cpp
   logger.cpp
   network.cpp
+  security/redaction.cpp
   string.cpp
   text/pattern_pair_aggregator.cpp
   text/simple_text_aggregator.cpp
