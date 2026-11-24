@@ -121,7 +121,7 @@ WebsocketConnectionOutput::WebsocketConnectionOutput(WebsocketServerParams param
 
 Awaitable<void> WebsocketConnectionOutput::setup(const FrameProcessorSetup& setup) {
   co_await BaseOutputTransport::setup(setup);
-  send_interval_ = static_cast<double>(audio_chunk_size()) / sample_rate() / 2.0;
+  send_interval_ = static_cast<double>(audio_chunk_size()) / sample_rate() / 2.0 / params_.audio_out_channels;
 }
 
 Awaitable<void> WebsocketConnectionOutput::start(std::shared_ptr<StartFrame> frame) {
@@ -165,10 +165,10 @@ Awaitable<void> WebsocketConnectionOutput::process_frame(FramePtr frame, FrameDi
   }
 }
 
-Awaitable<void> WebsocketConnectionOutput::write_frame(FramePtr frame) {
-  if (!ws_params_.serializer || !link_->connected()) co_return;
+Awaitable<bool> WebsocketConnectionOutput::write_frame(FramePtr frame) {
+  if (!ws_params_.serializer || !link_->connected()) co_return false;
   auto data = co_await ws_params_.serializer->serialize(frame);
-  if (!data) co_return;
+  if (!data) co_return true;
   std::exception_ptr error;
   try {
     if (data->binary) {
@@ -182,7 +182,9 @@ Awaitable<void> WebsocketConnectionOutput::write_frame(FramePtr frame) {
   if (error) {
     if (is_cancellation(error)) std::rethrow_exception(error);
     logger::warning("{}: send failed: {}", name(), exception_message(error));
+    co_return false;
   }
+  co_return true;
 }
 
 Awaitable<void> WebsocketConnectionOutput::send_message(FramePtr frame) { co_await write_frame(frame); }
@@ -196,7 +198,7 @@ Awaitable<bool> WebsocketConnectionOutput::write_audio_frame(std::shared_ptr<Out
   auto out = std::make_shared<OutputAudioRawFrame>(frame->audio, sample_rate(), params_.audio_out_channels);
   if (ws_params_.add_wav_header)
     out->audio = wav_header(out->audio.size(), sample_rate(), params_.audio_out_channels) + out->audio;
-  co_await write_frame(out);
+  if (!co_await write_frame(out)) co_return false;
   co_await write_audio_sleep();
   co_return true;
 }

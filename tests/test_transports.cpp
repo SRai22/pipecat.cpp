@@ -143,6 +143,22 @@ BOOST_AUTO_TEST_CASE(twilio_media_and_clear) {
   }());
 }
 
+BOOST_AUTO_TEST_CASE(twilio_interruption_resets_the_output_resampler) {
+  run_sync([]() -> Awaitable<void> {
+    TwilioFrameSerializer s({.stream_sid = "MZ1", .auto_hang_up = false});
+    FrameProcessorSetup setup;
+    setup.audio_in_sample_rate = 16000;
+    co_await s.setup(setup);
+    auto audio = [] { return std::make_shared<OutputAudioRawFrame>(sine(24000, 300, 0.03), 24000, 1); };
+    auto first = co_await s.serialize(audio());
+    co_await s.serialize(std::make_shared<InterruptionFrame>());
+    // The end of the interrupted reply must not leak into the next: the same audio comes out the same.
+    auto again = co_await s.serialize(audio());
+    BOOST_REQUIRE(first && again);
+    BOOST_TEST(again->data == first->data);
+  }());
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_AUTO_TEST_SUITE(transports)

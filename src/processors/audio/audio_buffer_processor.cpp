@@ -70,6 +70,8 @@ Awaitable<void> AudioBufferProcessor::start_recording() {
   if (recording_) co_return;
   recording_ = true;
   reset_recording();
+  input_resampler_.reset();
+  output_resampler_.reset();
   co_await call_event_handler("on_recording_started");
 }
 
@@ -112,8 +114,13 @@ Awaitable<void> AudioBufferProcessor::process_recording(const FramePtr& frame) {
     user_speaking_ = false;
   } else if (is<BotStartedSpeakingFrame>(frame)) {
     bot_speaking_ = true;
+    // No bot audio arrives between replies, so each reply starts the resampler clean.
+    output_resampler_.reset();
   } else if (is<BotStoppedSpeakingFrame>(frame)) {
     bot_speaking_ = false;
+  } else if (is<UserMuteStoppedFrame>(frame)) {
+    // Likewise for user audio, which does not arrive while the user is muted.
+    input_resampler_.reset();
   }
 
   std::string resampled;

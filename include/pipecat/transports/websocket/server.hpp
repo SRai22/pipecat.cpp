@@ -58,7 +58,8 @@ class WebsocketServerOutputTransport : public BaseOutputTransport {
   Awaitable<void> send_message(FramePtr frame) override;
 
  private:
-  Awaitable<void> write_frame(FramePtr frame);
+  /// Whether the transport took the frame (a serializer that emits no payload has still taken it).
+  Awaitable<bool> write_frame(FramePtr frame);
   Awaitable<void> write_audio_sleep();
 
   WebsocketServerTransport& transport_;

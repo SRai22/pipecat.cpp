@@ -45,8 +45,9 @@ class WebsocketServerSession {
     co_await close_client();
   }
 
-  Awaitable<void> send(SerializedFrame f) {
-    if (!connected()) co_return;
+  /// Whether the frame was written.
+  Awaitable<bool> send(SerializedFrame f) {
+    if (!connected()) co_return false;
     while (writing_) co_await write_done_.wait();
     writing_ = true;
     boost::system::error_code ec;
@@ -55,6 +56,7 @@ class WebsocketServerSession {
     writing_ = false;
     write_done_.notify_one();
     if (ec) logger::warning("WebsocketServer: send failed: {}", ec.message());
+    co_return !ec;
   }
 
   Awaitable<void> close_client() {
@@ -198,7 +200,7 @@ WebsocketServerOutputTransport::WebsocketServerOutputTransport(WebsocketServerTr
 
 Awaitable<void> WebsocketServerOutputTransport::setup(const FrameProcessorSetup& setup) {
   co_await BaseOutputTransport::setup(setup);
-  send_interval_ = static_cast<double>(audio_chunk_size()) / sample_rate() / 2.0;
+  send_interval_ = static_cast<double>(audio_chunk_size()) / sample_rate() / 2.0 / params_.audio_out_channels;
 }
 
 Awaitable<void> WebsocketServerOutputTransport::start(std::shared_ptr<StartFrame> frame) {
@@ -224,10 +226,11 @@ Awaitable<void> WebsocketServerOutputTransport::process_frame(FramePtr frame, Fr
   }
 }
 
-Awaitable<void> WebsocketServerOutputTransport::write_frame(FramePtr frame) {
-  if (!ws_params_.serializer) co_return;
+Awaitable<bool> WebsocketServerOutputTransport::write_frame(FramePtr frame) {
+  if (!ws_params_.serializer) co_return false;
   auto data = co_await ws_params_.serializer->serialize(frame);
-  if (data) co_await session_->send(std::move(*data));
+  if (!data) co_return true;
+  co_return co_await session_->send(std::move(*data));
 }
 
 Awaitable<void> WebsocketServerOutputTransport::send_message(FramePtr frame) { co_await write_frame(frame); }
@@ -240,7 +243,7 @@ Awaitable<bool> WebsocketServerOutputTransport::write_audio_frame(std::shared_pt
   }
   auto out = std::make_shared<OutputAudioRawFrame>(frame->audio, sample_rate(), params_.audio_out_channels);
   if (ws_params_.add_wav_header) out->audio = wav_header(out->audio.size(), sample_rate(), params_.audio_out_channels) + out->audio;
-  co_await write_frame(out);
+  if (!co_await write_frame(out)) co_return false;
   co_await write_audio_sleep();
   co_return true;
 }

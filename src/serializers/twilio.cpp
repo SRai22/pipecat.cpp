@@ -29,6 +29,8 @@ Awaitable<std::optional<SerializedFrame>> TwilioFrameSerializer::serialize(Frame
     co_return std::nullopt;
   }
   if (is<InterruptionFrame>(frame)) {
+    // The end of the interrupted reply must not leak into the next one.
+    output_resampler_.reset();
     co_return SerializedFrame{false, json::serialize(json::object{{"event", "clear"}, {"streamSid", options_.stream_sid}})};
   }
   if (auto* a = frame_cast<AudioRawFrame>(frame)) {
