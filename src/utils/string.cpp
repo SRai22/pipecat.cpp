@@ -47,11 +47,6 @@ std::string concatenate_aggregated_text(const std::vector<TextPartForConcatenati
   return trim(result);
 }
 
-std::string time_now_iso8601() {
-  auto now = std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now());
-  return std::format("{:%Y-%m-%dT%H:%M:%S}Z", now);
-}
-
 namespace {
 
 // Multi-byte sentence enders that never need disambiguation (CJK, Devanagari, ...).
@@ -98,6 +93,77 @@ bool period_ends_sentence(std::string_view text, size_t pos) {
 }
 
 }  // namespace
+
+TagScan parse_start_end_tags(std::string_view text, const std::vector<StartEndTags>& tags, std::optional<size_t> current,
+                             size_t index) {
+  while (true) {
+    if (current) {
+      auto end = text.find(tags[*current].second, index);
+      if (end == std::string_view::npos) return {current, index};
+      index = end + tags[*current].second.size();
+      current.reset();
+    }
+    std::optional<size_t> best;
+    size_t best_position = 0;
+    for (size_t i = 0; i < tags.size(); ++i) {
+      auto position = text.find(tags[i].first, index);
+      if (position != std::string_view::npos && (!best || position < best_position)) {
+        best = i;
+        best_position = position;
+      }
+    }
+    if (!best) return {std::nullopt, index};
+    current = best;
+    index = best_position + tags[*best].first.size();
+  }
+}
+
+size_t longest_trailing_partial_match(std::string_view text, const std::vector<std::string>& candidates) {
+  size_t longest = 0;
+  for (auto& candidate : candidates) {
+    if (candidate.empty()) continue;
+    for (size_t length = std::min(text.size(), candidate.size() - 1); length > longest; --length) {
+      if (text.substr(text.size() - length) == std::string_view(candidate).substr(0, length)) {
+        longest = length;
+        break;
+      }
+    }
+  }
+  return longest;
+}
+
+bool is_sentence_ending_punctuation(std::string_view ch) {
+  if (ch.size() == 1) return is_latin_ender(ch[0]);
+  if (ch == "…") return true;  // ellipsis
+  for (auto e : UNAMBIGUOUS_ENDERS)
+    if (ch == e) return true;
+  return false;
+}
+
+std::vector<std::string_view> utf8_chars(std::string_view text) {
+  std::vector<std::string_view> out;
+  for (size_t i = 0; i < text.size();) {
+    auto c = static_cast<unsigned char>(text[i]);
+    size_t len = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 1;
+    len = std::min(len, text.size() - i);
+    out.push_back(text.substr(i, len));
+    i += len;
+  }
+  return out;
+}
+
+std::string strip_spaces(std::string_view s) {
+  size_t b = 0, e = s.size();
+  while (b < e && s[b] == ' ') ++b;
+  while (e > b && s[e - 1] == ' ') --e;
+  return std::string(s.substr(b, e - b));
+}
+
+std::string time_now_iso8601() {
+  auto now = std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now());
+  return std::format("{:%Y-%m-%dT%H:%M:%S}Z", now);
+}
+
 
 size_t match_endofsentence(std::string_view text_in) {
   auto t = text_in;

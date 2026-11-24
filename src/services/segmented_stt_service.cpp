@@ -7,15 +7,13 @@
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 void SegmentedSTTService::discard_segment() {
-  audio_buffer_.clear();
+  segment_buffer_.stop();
   user_speaking_ = false;
 }
 
 Awaitable<void> SegmentedSTTService::run_stt(const std::string& audio) {
-  // While the user speaks the buffer keeps growing; otherwise keep about a second of audio.
-  audio_buffer_ += audio;
-  size_t one_second = static_cast<size_t>(sample_rate_) * 2;
-  if (!user_speaking_ && audio_buffer_.size() > one_second) audio_buffer_.erase(0, audio_buffer_.size() - one_second);
+  // While the user speaks the buffer keeps growing; otherwise it keeps about a second of audio.
+  segment_buffer_.append(audio);
   co_return;
 }
 
@@ -34,6 +32,7 @@ Awaitable<void> SegmentedSTTService::process_frame(FramePtr frame, FrameDirectio
 
   if (is<VADUserStartedSpeakingFrame>(frame)) {
     user_speaking_ = true;
+    segment_buffer_.start();
     ++segment_count_;
   } else if (is<VADUserStoppedSpeakingFrame>(frame)) {
     user_speaking_ = false;
@@ -43,6 +42,7 @@ Awaitable<void> SegmentedSTTService::process_frame(FramePtr frame, FrameDirectio
 
 Awaitable<void> SegmentedSTTService::start(std::shared_ptr<StartFrame> frame) {
   co_await STTService::start(frame);
+  segment_buffer_.set_sample_rate(sample_rate_);
   if (!segment_task_) segment_task_ = create_task(segment_task_handler(), "segment_transcription");
 }
 
@@ -72,8 +72,7 @@ Awaitable<void> SegmentedSTTService::cancel_segment_task() {
 }
 
 Awaitable<void> SegmentedSTTService::queue_buffered_segment() {
-  std::string pcm = std::move(audio_buffer_);
-  audio_buffer_.clear();
+  std::string pcm = segment_buffer_.stop();
   // Nothing to transcribe, or a service that can no longer work: no transcript will follow.
   if (pcm.empty() || !is_usable()) {
     co_await cancel_ttfb_timeout();

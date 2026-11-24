@@ -7,6 +7,9 @@ target_sources(pipecat PRIVATE
   logger.cpp
   network.cpp
   string.cpp
+  text/pattern_pair_aggregator.cpp
+  text/simple_text_aggregator.cpp
+  text/skip_tags_aggregator.cpp
   video_in_sampler.cpp
 )
 

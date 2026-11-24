@@ -11,33 +11,34 @@
 #include "pipecat/adapters/tts/base_expression_adapter.hpp"
 #include "pipecat/expressive/formatter.hpp"
 #include "pipecat/services/ai_service.hpp"
+#include "pipecat/utils/text/simple_text_aggregator.hpp"
+#include "pipecat/utils/text/text_transform.hpp"
 
 #include "pipecat/version.hpp"
 
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
-/// Splits streamed text into sentences.
-class SimpleTextAggregator {
- public:
-  /// Adds text; returns the completed sentences.
-  std::vector<std::string> aggregate(const std::string& text);
-  /// Returns whatever is left and clears it.
-  std::string flush();
-  void reset() { text_.clear(); }
-  const std::string& text() const { return text_; }
-
- private:
-  std::string text_;
-};
-
 struct TTSServiceOptions {
   std::optional<std::string> name;
   /// Output rate; defaults to the pipeline's audio_out_sample_rate.
   std::optional<int> sample_rate;
-  /// Speak whole sentences (default) or each text frame as it arrives.
+  /// Speak whole sentences (default) or each text frame as it arrives. Ignored when `text_aggregator` is set.
   bool aggregate_sentences = true;
+  /// Decides when LLM text is ready to speak. Defaults to a `SimpleTextAggregator` (sentences, or tokens
+  /// without `aggregate_sentences`). Use a `SkipTagsAggregator` or `PatternPairAggregator` to keep
+  /// tagged text together or to set patterns apart.
+  std::shared_ptr<TextAggregator> text_aggregator;
+  /// Aggregation types that are not spoken: the text goes out as a `TTSTextFrame` with `skip_tts` set,
+  /// in order with the speech around it.
+  std::vector<std::string> skip_text_types;
+  /// Rewrites applied, in order, to the text sent to the synthesizer. The first of each pair is the text
+  /// type it applies to, or "*" for all. The context and clients keep the text as the LLM wrote it.
+  std::vector<std::pair<std::string, TextTransform>> text_transforms;
   /// Push TTSTextFrames for the spoken text, behind its audio.
   bool push_text_frames = true;
+  /// Hold incoming frames after a response until its audio contexts have ended. For services whose audio
+  /// does not say which request it answers, so one request's audio never overlaps the next.
+  bool pause_frame_processing = false;
   /// Idle time after which a streaming context is considered finished.
   double stop_frame_timeout_s = 3.0;
   /// Consecutive contexts that may complete with no audio before the service is reported unable to do its
@@ -91,6 +92,11 @@ class TTSService : public AIService {
 
   std::string create_context_id();
   bool audio_context_available(const std::string& context_id) const;
+  /// Adds a rewrite of text of `text_type` ("*" for all) sent to the synthesizer.
+  /// Returns an id for `remove_text_transformer()`.
+  size_t add_text_transformer(TextTransform transform, std::string text_type = "*");
+  void remove_text_transformer(size_t id);
+
   /// Queues a frame (audio, text...) in a context, behind what's there.
   Awaitable<void> append_to_audio_context(const std::string& context_id, FramePtr frame);
   /// Convenience: wraps PCM in a TTSAudioRawFrame and appends it.
@@ -101,7 +107,11 @@ class TTSService : public AIService {
  protected:
   bool is_own_settings_frame(const FramePtr& frame) const override { return is<TTSUpdateSettingsFrame>(frame); }
   Awaitable<void> speak_text(const std::string& text, const std::string& text_type, bool append_to_context,
-                             bool interruptible = true);
+                             bool interruptible = true, std::optional<std::string> raw_text = std::nullopt);
+  Awaitable<void> speak_aggregation(const Aggregation& aggregation, bool append_to_context);
+  /// The text for the synthesizer: `text` through the transforms that apply to `text_type`. Nullopt when
+  /// a transform failed (the error is pushed) or nothing is left to say.
+  Awaitable<std::optional<std::string>> transform_text(std::string text, const std::string& text_type);
   Awaitable<void> finish_turn();
   Awaitable<void> handle_interruption();
   /// For a service whose connection dropped: every open audio context is closed (audio already
@@ -139,7 +149,14 @@ class TTSService : public AIService {
   Awaitable<void> wait_output_drained();
 
   ExpressionFormatter expression_formatter_;
-  SimpleTextAggregator aggregator_;
+  struct TextTransformEntry {
+    size_t id;
+    std::string text_type;
+    TextTransform transform;
+  };
+  std::shared_ptr<TextAggregator> aggregator_;
+  std::vector<TextTransformEntry> text_transforms_;
+  size_t next_transform_id_ = 0;
   std::optional<std::string> turn_context_id_;
   bool llm_turn_active_ = false;  ///< Between LLMFullResponseStart and End.
   int consecutive_zero_audio_contexts_ = 0;

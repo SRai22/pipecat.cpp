@@ -1,31 +1,23 @@
 #include "pipecat/services/tts_service.hpp"
 
+#include <algorithm>
 #include <format>
 
+#include "pipecat/audio/resamplers/resampler.hpp"
 #include "pipecat/utils/string.hpp"
 
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace json = boost::json;
 
-std::vector<std::string> SimpleTextAggregator::aggregate(const std::string& text) {
-  std::vector<std::string> out;
-  text_ += text;
-  while (size_t eos = match_endofsentence(text_)) {
-    // A sentence ending exactly at the end of the text may continue ("3." + "50").
-    if (eos >= text_.size()) break;
-    out.push_back(text_.substr(0, eos));
-    text_.erase(0, eos);
-  }
-  return out;
-}
-
-std::string SimpleTextAggregator::flush() { return std::exchange(text_, {}); }
-
 TTSService::TTSService(json::object settings, TTSServiceOptions options, const char* type_name)
     : AIService(std::move(settings), {.name = options.name}, type_name),
       options_(std::move(options)),
-      expression_formatter_([this] { return get_expression_adapter(); }, type_name) {
+      expression_formatter_([this] { return get_expression_adapter(); }, type_name),
+      aggregator_(options_.text_aggregator ? options_.text_aggregator
+                                           : std::make_shared<SimpleTextAggregator>(
+                                                 options_.aggregate_sentences ? TextType::SENTENCE : TextType::TOKEN)) {
+  for (auto& [type, transform] : options_.text_transforms) add_text_transformer(std::move(transform), type);
   register_event_handler("on_connected");
   register_event_handler("on_disconnected");
   register_event_handler("on_connection_error");
@@ -131,9 +123,54 @@ std::shared_ptr<TTSService::AudioContext> TTSService::ensure_turn_context(bool a
   return ctx;
 }
 
+size_t TTSService::add_text_transformer(TextTransform transform, std::string text_type) {
+  text_transforms_.push_back({next_transform_id_, std::move(text_type), std::move(transform)});
+  return next_transform_id_++;
+}
+
+void TTSService::remove_text_transformer(size_t id) {
+  std::erase_if(text_transforms_, [&](auto& entry) { return entry.id == id; });
+}
+
+Awaitable<std::optional<std::string>> TTSService::transform_text(std::string text, const std::string& text_type) {
+  std::exception_ptr error;
+  try {
+    // A copy: a transform may add or remove transforms.
+    for (auto entry : std::vector(text_transforms_))
+      if (entry.text_type == text_type || entry.text_type == "*") text = co_await entry.transform(std::move(text), text_type);
+  } catch (...) {
+    error = std::current_exception();
+  }
+  if (error) {
+    if (is_cancellation(error)) std::rethrow_exception(error);
+    // Speaking the untransformed text is not safe: a transform may exist to remove something.
+    co_await push_error("Error transforming text for TTS [" + text + "]: " + exception_message(error), error, false,
+                        ErrorCategory::Application);
+    co_return std::nullopt;
+  }
+  text = trim(text);
+  if (text.empty()) co_return std::nullopt;
+  co_return text;
+}
+
+Awaitable<void> TTSService::speak_aggregation(const Aggregation& aggregation, bool append_to_context) {
+  co_await speak_text(aggregation.text, aggregation.type, append_to_context, true, aggregation.full_match);
+}
+
 Awaitable<void> TTSService::speak_text(const std::string& text, const std::string& text_type, bool append_to_context,
-                                       bool interruptible) {
+                                       bool interruptible, std::optional<std::string> raw_text) {
   auto prepared = trim(text);
+  if (std::ranges::find(options_.skip_text_types, text_type) != options_.skip_text_types.end()) {
+    // Not spoken, but the bot's output: it goes out in order with the speech around it.
+    if (prepared.empty()) co_return;
+    auto skipped = std::make_shared<TTSTextFrame>(prepared, text_type);
+    skipped->skip_tts = true;
+    skipped->raw_text = raw_text;
+    skipped->append_to_context = append_to_context;
+    skipped->interruptible = interruptible;
+    co_await enqueue_frame(skipped);
+    co_return;
+  }
   std::string shown = prepared;
   if (options_.expressive && expression_formatter_.capabilities()) {
     // The service speaks the words in the markup it understands; clients are shown the words alone.
@@ -142,6 +179,11 @@ Awaitable<void> TTSService::speak_text(const std::string& text, const std::strin
     prepared = expression_formatter_.format(segments);
   }
   if (prepared.empty()) co_return;
+  if (!text_transforms_.empty()) {
+    auto transformed = co_await transform_text(prepared, text_type);
+    if (!transformed) co_return;
+    prepared = std::move(*transformed);
+  }
   auto ctx = ensure_turn_context(append_to_context, interruptible);
   auto context_id = ctx->id;
   if (!is_usable()) {
@@ -167,6 +209,7 @@ Awaitable<void> TTSService::speak_text(const std::string& text, const std::strin
 
   if (options_.push_text_frames) {
     auto t = std::make_shared<TTSTextFrame>(shown, text_type);
+    t->raw_text = raw_text;
     t->context_id = context_id;
     t->will_be_spoken = true;
     t->append_to_context = append_to_context;
@@ -231,18 +274,18 @@ Awaitable<void> TTSService::handle_interruption() {
   output_queue_.clear();
   for (auto& item : kept) output_queue_.put_nowait(std::move(item));
   if (playing_interruptible) current_context_.reset();
-  aggregator_.reset();
+  co_await aggregator_->handle_interruption();
   expression_formatter_.reset();
   turn_context_id_.reset();
   llm_turn_active_ = false;
+  if (options_.pause_frame_processing && contexts_.empty()) co_await resume_processing_frames();
   if (restart_output || !output_task_) start_output_task();
 }
 
 Awaitable<void> TTSService::process_frame(FramePtr frame, FrameDirection direction) {
   // EndFrame: speak what's left and let the audio out before the service stops.
   if (is<EndFrame>(frame)) {
-    auto rest = aggregator_.flush();
-    co_await speak_text(rest, TextType::SENTENCE, true);
+    if (auto rest = co_await aggregator_->flush()) co_await speak_aggregation(*rest, true);
     co_await finish_turn();
     co_await wait_output_drained();
     co_await AIService::process_frame(frame, direction);
@@ -260,12 +303,13 @@ Awaitable<void> TTSService::process_frame(FramePtr frame, FrameDirection directi
     turn_context_id_ = create_context_id();
     co_await enqueue_frame(frame);
   } else if (auto* e = frame_cast<LLMFullResponseEndFrame>(frame); e && !e->skip_tts.value_or(false)) {
-    auto rest = aggregator_.flush();
+    auto rest = co_await aggregator_->flush();
     co_await stop_text_aggregation_metrics();
-    co_await speak_text(rest, TextType::SENTENCE, true);
+    if (rest) co_await speak_aggregation(*rest, true);
     co_await finish_turn();
     llm_turn_active_ = false;
     co_await enqueue_frame(frame);
+    if (options_.pause_frame_processing && !contexts_.empty()) co_await pause_processing_frames();
   } else if (auto* speak = frame_cast<TTSSpeakFrame>(frame)) {
     // Spoken as a turn of its own, even in the middle of an LLM response.
     auto saved = std::exchange(turn_context_id_, std::nullopt);
@@ -280,16 +324,13 @@ Awaitable<void> TTSService::process_frame(FramePtr frame, FrameDirection directi
     if (auto* agg = frame_cast<AggregatedTextFrame>(frame)) {
       co_await speak_text(agg->text, agg->text_type, agg->append_to_context);
       if (!llm_turn_active_) co_await finish_turn();
-    } else if (options_.aggregate_sentences) {
+    } else {
       co_await start_text_aggregation_metrics();
-      for (auto& sentence : aggregator_.aggregate(text->text)) {
-        co_await stop_text_aggregation_metrics();
-        co_await speak_text(sentence, TextType::SENTENCE, text->append_to_context);
+      for (auto& aggregation : co_await aggregator_->aggregate(text->text)) {
+        if (aggregation.type != TextType::TOKEN) co_await stop_text_aggregation_metrics();
+        co_await speak_aggregation(aggregation, text->append_to_context);
         if (!llm_turn_active_) co_await finish_turn();
       }
-    } else {
-      co_await speak_text(text->text, TextType::TOKEN, text->append_to_context);
-      if (!llm_turn_active_) co_await finish_turn();
     }
   } else if (is<InterruptionFrame>(frame)) {
     co_await handle_interruption();
@@ -325,6 +366,17 @@ Awaitable<void> TTSService::drain_context(std::shared_ptr<AudioContext> ctx) {
   // Spoken text is queued as soon as it is sent for synthesis, often before its audio, and only belongs in
   // the context once audio shows it was spoken. Frames queued behind it wait too, to keep their order.
   std::vector<FramePtr> held;
+  // Audio at another rate than the service's is converted as it plays, by one resampler per context so it
+  // stays continuous across frames.
+  std::unique_ptr<StreamResampler> resampler;
+  int audio_rate = 0;
+  auto push_resampler_tail = [&]() -> Awaitable<void> {
+    if (!resampler) co_return;
+    auto tail = resampler->flush();
+    resampler.reset();
+    audio_rate = 0;
+    if (!tail.empty()) co_await push_frame(std::make_shared<TTSAudioRawFrame>(std::move(tail), sample_rate_, 1, ctx->id));
+  };
   while (true) {
     FramePtr frame;
     bool timed_out = false;
@@ -352,10 +404,27 @@ Awaitable<void> TTSService::drain_context(std::shared_ptr<AudioContext> ctx) {
         co_await stop_ttfb_metrics();
         for (auto& f : std::exchange(held, {})) co_await push_frame(f);
       }
+      if (audio->sample_rate != audio_rate) {
+        co_await push_resampler_tail();
+        audio_rate = audio->sample_rate;
+        if (audio->sample_rate != sample_rate_ && audio->num_channels == 1) {
+          logger::debug("{}: resampling TTS audio from {} Hz to {} Hz", name(), audio->sample_rate, sample_rate_);
+          resampler = std::make_unique<StreamResampler>();
+        }
+      }
+      if (resampler) {
+        audio->audio = resampler->resample(audio->audio, audio->sample_rate, sample_rate_);
+        audio->sample_rate = sample_rate_;
+        audio->num_frames = static_cast<int>(audio->audio.size() / 2);
+        if (audio->audio.empty()) continue;  // The resampler holds it for the next chunk.
+      }
       co_await process_ttfa_metrics(*audio);
+    } else if (is<TTSStoppedFrame>(frame)) {
+      co_await push_resampler_tail();
     }
     co_await push_frame(frame);
   }
+  co_await push_resampler_tail();
   // Text of a context that produced no audio was never spoken: it is dropped, the rest pushed.
   std::string dropped;
   for (auto& f : held) {
@@ -381,6 +450,7 @@ Awaitable<void> TTSService::drain_context(std::shared_ptr<AudioContext> ctx) {
   bool received_audio = ctx->received_audio;
   contexts_.erase(context_id);
   current_context_.reset();
+  if (options_.pause_frame_processing && contexts_.empty()) co_await resume_processing_frames();
   co_await record_context_audio_outcome(context_id, received_audio);
 }
 

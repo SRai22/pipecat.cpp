@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 
+#include "pipecat/audio/speech_segment_buffer.hpp"
 #include "pipecat/services/stt_service.hpp"
 
 #include "pipecat/version.hpp"
@@ -39,6 +40,10 @@ class SegmentedSTTService : public STTService {
   /// follows does not transcribe stale audio.
   void discard_segment();
 
+  /// The most seconds of speech a segment keeps (its last ones); unlimited by default. Bounds the memory and
+  /// the request size of a very long utterance.
+  void set_max_segment_secs(std::optional<double> secs) { segment_buffer_.set_max_secs(secs); }
+
   /// Seconds of silence appended to each segment before it is transcribed (0 disables).
   void set_trailing_silence_secs(double secs) { trailing_silence_secs_ = secs; }
 
@@ -63,7 +68,7 @@ class SegmentedSTTService : public STTService {
   virtual Awaitable<void> run_segment(std::string audio) = 0;
 
  protected:
-  std::string audio_buffer_;
+  SpeechSegmentBuffer segment_buffer_;
   bool user_speaking_ = false;
 
  private:

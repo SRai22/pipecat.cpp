@@ -224,7 +224,7 @@ BOOST_AUTO_TEST_CASE(a_voice_setting_change_closes_the_open_context_and_reopens_
   options.voice_settings = json::object{{"stability", 0.5}};
   std::vector<FramePtr> frames;
   frames.push_back(std::make_shared<LLMFullResponseStartFrame>());
-  frames.push_back(std::make_shared<LLMTextFrame>("Hello there. "));
+  frames.push_back(std::make_shared<LLMTextFrame>("Hello there. Next "));
   frames.push_back(wait_messages("voice_settings"));
   frames.push_back(std::make_shared<TTSUpdateSettingsFrame>(json::object{{"stability", 0.9}}));
   frames.push_back(wait_messages("close_context"));
@@ -379,7 +379,7 @@ BOOST_AUTO_TEST_CASE(a_dropped_connection_closes_the_open_context_and_the_turn_c
     return current_server->connections().size() >= 2;
   });
   std::vector<FramePtr> frames{std::make_shared<LLMFullResponseStartFrame>(),
-                               std::make_shared<LLMTextFrame>("First sentence. "),
+                               std::make_shared<LLMTextFrame>("First sentence. Next "),
                                wait_messages("First sentence"),
                                quiet(),  // the audio for the first sentence arrives
                                drop_once,
