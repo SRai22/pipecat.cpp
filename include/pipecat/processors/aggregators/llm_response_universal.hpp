@@ -24,6 +24,9 @@ namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 struct UserTurnStoppedMessage {
   std::optional<std::string> content;
   std::string timestamp;
+  /// The turn's final readings of how the user spoke, merged, with `expressive` on and a perception
+  /// producer in the pipeline.
+  std::optional<std::vector<PerceptionSignal>> perception;
 };
 
 struct UserTurnMessageAddedMessage {
@@ -106,6 +109,9 @@ struct LLMUserAggregatorParams {
   std::shared_ptr<VADAnalyzer> vad_analyzer;
   /// Forces a speech stop when no audio arrives for this long while speaking (0 disables).
   double audio_idle_timeout = 1.0;
+  /// Expressive conversation: the readings of how the user spoke, from the transcriptions' `perception`,
+  /// are written at the head of the user's message to the LLM.
+  bool expressive = false;
 };
 
 /// Aggregates the user's transcriptions into user messages and runs the LLM
@@ -163,6 +169,9 @@ class LLMUserAggregator : public LLMContextAggregator, public UserTurnController
   LLMUserAggregatorParams params_;
   std::unique_ptr<UserTurnController> controller_;
   std::string user_turn_start_timestamp_;
+  /// The readings of how the user spoke: since the last message written to the context, and over the whole turn.
+  std::optional<std::vector<PerceptionSignal>> perception_;
+  std::optional<std::vector<PerceptionSignal>> turn_perception_;
   std::optional<std::string> full_user_turn_aggregation_;
   bool user_is_muted_ = false;
 

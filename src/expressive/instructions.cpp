@@ -89,6 +89,33 @@ std::optional<std::string> tags_section(const std::optional<ExpressionCapabiliti
 }
 
 /// The policy's tags the service can't perform, each as it would be written.
+std::optional<std::string> perception_section(const std::optional<PerceptionCapabilities>& perception) {
+  if (!perception || perception->signals.empty()) return std::nullopt;
+  std::string signals;
+  for (auto& term : perception->signals) {
+    std::string line;
+    if (term.labels.empty()) {
+      auto description = term.description.empty() ? std::string("a measure") : term.description;
+      while (!description.empty() && description.back() == '.') description.pop_back();
+      line = "- " + term.name + ": " + description + ".";
+    } else {
+      line = "- " + term.name + ": " + join(term.labels, ", ") + ".";
+      if (!term.description.empty()) line += " " + term.description;
+    }
+    signals += (signals.empty() ? "" : "\n") + line;
+  }
+  // No example reading: an LLM shown one, even with placeholders, learns to write readings of its own.
+  return "RCS readings (the user's input, never your output):\n"
+         "A user message may start with an RCS reading of how the user sounded, in parentheses, "
+         "each signal in square brackets with its likeliest labels and how sure the reading is, "
+         "from 0 to 1, or with a measure. Readings appear ONLY in the user's messages, added by a "
+         "separate system, never by you: a reading is part of the user's input and never part of "
+         "your output. It is context about their words, not words they said. It can be wrong, so "
+         "weigh it against their words. A reading below 0.5 is a guess: don't act on it. The "
+         "signals are:\n" +
+         signals;
+}
+
 std::vector<std::string> left_out(const ExpressionCapabilities& capabilities, const ExpressionPolicy& policy) {
   std::vector<std::string> tags;
   // Every service returns to its baseline: neutral is taught on its own.
@@ -104,12 +131,18 @@ std::vector<std::string> left_out(const ExpressionCapabilities& capabilities, co
 }  // namespace
 
 std::optional<std::string> expression_instructions(const std::optional<ExpressionCapabilities>& capabilities,
-                                                   const ExpressionPolicy& policy) {
+                                                   const ExpressionPolicy& policy,
+                                                   const std::optional<PerceptionCapabilities>& perception) {
   auto tags = tags_section(capabilities, policy);
-  if (!tags) return std::nullopt;
-  std::vector<std::string> parts{*tags};
-  // The presets are about tags, so an LLM taught none isn't given them (here tags are always taught).
-  if (!policy.guidance.empty()) parts.push_back(join(policy.guidance, "\n"));
+  auto reading = perception_section(perception);
+  if (!tags && !reading) return std::nullopt;
+  std::vector<std::string> parts;
+  // The opening names the standard that the readings belong to; tags alone need no introduction.
+  if (reading) parts.push_back("This conversation uses RCS, the Real-time Context Standard, for context beyond plain text.");
+  if (reading) parts.push_back(*reading);
+  if (tags) parts.push_back(*tags);
+  // The presets are about tags, so an LLM taught none isn't given them.
+  if (tags && !policy.guidance.empty()) parts.push_back(join(policy.guidance, "\n"));
   return join(parts, "\n\n");
 }
 

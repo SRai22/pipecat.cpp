@@ -313,32 +313,38 @@ void RTVIObserver::messages_for(const FramePushed& data, std::vector<json::objec
   // Messages we push ourselves would otherwise echo.
   if (is_any<OutputTransportMessageUrgentFrame, OutputTransportMessageFrame>(frame)) return;
 
+  // Messages for a transcript, with the diarization speaker and the perception when it has them.
+  auto transcript_messages = [&](const TextFrame& f, const std::string& user_id, const std::string& timestamp, bool final,
+                                 const std::optional<TranscriptionSpeaker>& speaker,
+                                 const std::optional<std::vector<PerceptionSignal>>& perception) {
+    json::object input{{"text", f.text}, {"input_type", "transcription"}, {"timestamp", timestamp}, {"final", final},
+                       {"user_id", user_id}};
+    json::object transcription{{"text", f.text}, {"user_id", user_id}, {"timestamp", timestamp}, {"final", final}};
+    if (speaker) {
+      json::object s{{"label", speaker->label}, {"number", speaker->number}};
+      input["speaker"] = s;
+      transcription["speaker"] = s;
+    }
+    if (perception && !perception->empty()) {
+      json::array signals;
+      for (auto& signal : *perception) {
+        json::array labels;
+        for (auto& [label, confidence] : signal.labels) labels.push_back(json::object{{"label", label}, {"confidence", confidence}});
+        json::object o{{"name", signal.name}, {"labels", std::move(labels)}};
+        if (signal.value) o["value"] = *signal.value;
+        signals.push_back(std::move(o));
+      }
+      input["perception"] = std::move(signals);
+    }
+    if (params_.user_input_enabled) out.push_back(rtvi::message("user-input", std::move(input)));
+    if (params_.user_transcription_enabled) out.push_back(rtvi::message("user-transcription", std::move(transcription)));
+  };
   if (auto* t = frame_cast<TranscriptionFrame>(frame); t && data.first_push) {
-    if (params_.user_input_enabled)
-      out.push_back(rtvi::message("user-input", json::object{{"text", t->text},
-                                                             {"input_type", "transcription"},
-                                                             {"timestamp", t->timestamp},
-                                                             {"final", true},
-                                                             {"user_id", t->user_id}}));
-    if (params_.user_transcription_enabled)
-      out.push_back(rtvi::message("user-transcription", json::object{{"text", t->text},
-                                                                     {"user_id", t->user_id},
-                                                                     {"timestamp", t->timestamp},
-                                                                     {"final", true}}));
+    transcript_messages(*t, t->user_id, t->timestamp, true, t->speaker, t->perception);
     return;
   }
   if (auto* it = frame_cast<InterimTranscriptionFrame>(frame); it && data.first_push) {
-    if (params_.user_input_enabled)
-      out.push_back(rtvi::message("user-input", json::object{{"text", it->text},
-                                                             {"input_type", "transcription"},
-                                                             {"timestamp", it->timestamp},
-                                                             {"final", false},
-                                                             {"user_id", it->user_id}}));
-    if (params_.user_transcription_enabled)
-      out.push_back(rtvi::message("user-transcription", json::object{{"text", it->text},
-                                                                     {"user_id", it->user_id},
-                                                                     {"timestamp", it->timestamp},
-                                                                     {"final", false}}));
+    transcript_messages(*it, it->user_id, it->timestamp, false, it->speaker, it->perception);
     return;
   }
 

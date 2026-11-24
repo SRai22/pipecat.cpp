@@ -108,9 +108,16 @@ bool LLMService::add_extension(std::shared_ptr<LLMExtension> extension) {
 }
 
 void LLMService::handle_tts_metadata(const TTSMetadataFrame& frame) {
-  auto& policy = *options_.expression_policy;
-  if (auto warning = expression_policy_warning(frame.expression, policy)) logger::warning("{}: {}", name(), *warning);
-  expression_instruction_ = expression_instructions(frame.expression, policy);
+  tts_expression_ = frame.expression;
+  if (!tagged_after_llm_)
+    if (auto warning = expression_policy_warning(tts_expression_, *options_.expression_policy))
+      logger::warning("{}: {}", name(), *warning);
+  rebuild_expression_instruction();
+}
+
+void LLMService::rebuild_expression_instruction() {
+  expression_instruction_ = expression_instructions(tagged_after_llm_ ? std::nullopt : tts_expression_,
+                                                    *options_.expression_policy, perception_);
 }
 
 void LLMService::sync_extension_tools() {
@@ -180,8 +187,17 @@ Awaitable<void> LLMService::process_frame(FramePtr frame, FrameDirection directi
     for (auto it = layers.rbegin(); it != layers.rend(); ++it) co_await (*it)->process_frame(frame, direction);
   }
 
-  if (auto* tts_metadata = frame_cast<TTSMetadataFrame>(frame); tts_metadata && options_.expression_policy)
-    handle_tts_metadata(*tts_metadata);
+  if (options_.expression_policy) {
+    if (auto* tts_metadata = frame_cast<TTSMetadataFrame>(frame)) {
+      handle_tts_metadata(*tts_metadata);
+    } else if (auto* perceived = frame_cast<PerceptionMetadataFrame>(frame)) {
+      perception_ = perceived->perception;
+      rebuild_expression_instruction();
+    } else if (is<ExpressionMetadataFrame>(frame)) {
+      tagged_after_llm_ = true;
+      rebuild_expression_instruction();
+    }
+  }
 
   if (is<InterruptionFrame>(frame)) {
     co_await cancel_function_call_tasks([](const RunnerItem& r) { return r.item.cancel_on_interruption; },

@@ -127,6 +127,10 @@ Awaitable<void> LLMUserAggregator::process_frame(FramePtr frame, FrameDirection 
     co_await stop_controllers();
     co_await push_frame(frame, direction);
   } else if (auto* t = frame_cast<TranscriptionFrame>(frame)) {
+    if (params_.expressive && t->perception && !t->perception->empty()) {
+      perception_ = merge_perception(perception_, *t->perception);
+      turn_perception_ = merge_perception(turn_perception_, *t->perception);
+    }
     if (!trim(t->text).empty()) {
       if (user_turn_start_timestamp_.empty()) user_turn_start_timestamp_ = time_now_iso8601();
       aggregation_.push_back({t->text, t->includes_inter_frame_spaces});
@@ -254,7 +258,10 @@ Awaitable<void> LLMUserAggregator::queued_broadcast_frame(std::function<FramePtr
   co_await push_frame(up, FrameDirection::Upstream);
 }
 
-Awaitable<void> LLMUserAggregator::reset() { co_await LLMContextAggregator::reset(); }
+Awaitable<void> LLMUserAggregator::reset() {
+  co_await LLMContextAggregator::reset();
+  perception_.reset();
+}
 
 Awaitable<std::string> LLMUserAggregator::push_aggregation() { co_return co_await push_aggregation_impl(true); }
 
@@ -269,13 +276,16 @@ Awaitable<std::string> LLMUserAggregator::push_aggregation_impl(bool run_llm) {
     co_return std::string();
   }
   auto aggregation = aggregation_string();
+  auto perception = perception_;
+  auto content = perception ? format_perception(*perception) + " " + aggregation : aggregation;
   co_await reset();
-  context_->add_message({{"role", role_}, {"content", aggregation}});
+  context_->add_message({{"role", role_}, {"content", content}});
   auto ts = user_turn_start_timestamp_;
   co_await broadcast_frame([&]() -> FramePtr {
     auto f = std::make_shared<LLMContextUserTurnFrame>();
     f->text = aggregation;
     f->timestamp = ts;
+    f->perception = perception;
     return f;
   });
   if (run_llm) co_await trigger_llm_run();
@@ -326,7 +336,8 @@ Awaitable<void> LLMUserAggregator::maybe_emit_user_turn_stopped(bool on_session_
     content = segment;
   }
   if (!on_session_end || content) {
-    co_await call_event_handler("on_user_turn_stopped", UserTurnStoppedMessage{content, user_turn_start_timestamp_});
+    co_await call_event_handler("on_user_turn_stopped", UserTurnStoppedMessage{content, user_turn_start_timestamp_,
+                                                                               std::exchange(turn_perception_, std::nullopt)});
     user_turn_start_timestamp_.clear();
   }
   bool interrupted_bot = std::exchange(user_turn_interrupted_bot_, false);
@@ -432,6 +443,7 @@ Awaitable<void> LLMUserAggregator::on_user_turn_stop_timeout() { co_await call_e
 Awaitable<void> LLMUserAggregator::on_reset_aggregation(BaseUserTurnStartStrategy* strategy) {
   logger::debug("{}: Resetting aggregation (strategy: {})", name(), strategy ? strategy->name() : "None");
   co_await reset();
+  turn_perception_.reset();
 }
 
 //

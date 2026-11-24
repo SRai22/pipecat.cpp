@@ -210,8 +210,14 @@ class LLMService : public AIService {
   std::vector<std::shared_ptr<LLMExtension>> extensions_;
   /// Holds the response of a speculative inference until its turn is confirmed.
   SpeculationGate speculation_gate_;
-  /// The instruction teaching the expression tags the TTS service performs, once known.
+  /// The instruction teaching the expression tags the TTS service performs and how to read perception, once
+  /// known; rebuilt from the three below when any changes.
   std::optional<std::string> expression_instruction_;
+  std::optional<ExpressionCapabilities> tts_expression_;
+  std::optional<PerceptionCapabilities> perception_;
+  /// A processor after the LLM writes the tags, so the LLM is taught none.
+  bool tagged_after_llm_ = false;
+  void rebuild_expression_instruction();
   std::optional<bool> skip_tts_;
   std::map<std::string, RegistryItem> functions_;
   /// The extensions' built-in tools, by name; each is also registered in `functions_`.

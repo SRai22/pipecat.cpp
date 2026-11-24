@@ -96,11 +96,18 @@ class STTService : public AIService {
   /// when no text is left. Does nothing unless a confirmed finalization is waiting for a transcript.
   Awaitable<void> push_transcription_finalized();
 
-  /// Pushes a final transcription.
+  /// Pushes a final transcription. A service that diarizes passes the speaker from `speaker_for()`.
   Awaitable<void> push_transcription(const std::string& text, std::optional<std::string> language = std::nullopt,
-                                     boost::json::value result = nullptr);
+                                     boost::json::value result = nullptr,
+                                     std::optional<TranscriptionSpeaker> speaker = std::nullopt);
   Awaitable<void> push_interim_transcription(const std::string& text, std::optional<std::string> language = std::nullopt,
-                                             boost::json::value result = nullptr);
+                                             boost::json::value result = nullptr,
+                                             std::optional<TranscriptionSpeaker> speaker = std::nullopt);
+
+  /// The speaker for a provider's diarization label: a label seen for the first time is numbered after the
+  /// speakers before it, so numbers follow the order speakers first appeared in the session. Nullopt
+  /// without a label.
+  std::optional<TranscriptionSpeaker> speaker_for(const std::optional<std::string>& label);
 
   STTServiceOptions options_;
   int sample_rate_ = 0;
@@ -109,6 +116,7 @@ class STTService : public AIService {
   Awaitable<void> ttfb_timeout_handler();
 
   bool muted_ = false;
+  std::vector<TranscriptionSpeaker> speakers_;
   bool eager_end_of_turn_pending_ = false;
   bool finalize_requested_ = false;
   bool finalize_pending_ = false;

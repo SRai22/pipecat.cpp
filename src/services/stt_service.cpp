@@ -149,17 +149,27 @@ Awaitable<void> STTService::push_frame(FramePtr frame, FrameDirection direction)
   co_await AIService::push_frame(frame, direction);
 }
 
+std::optional<TranscriptionSpeaker> STTService::speaker_for(const std::optional<std::string>& label) {
+  if (!label) return std::nullopt;
+  for (auto& speaker : speakers_)
+    if (speaker.label == *label) return speaker;
+  speakers_.push_back({*label, static_cast<int>(speakers_.size()) + 1});
+  return speakers_.back();
+}
+
 Awaitable<void> STTService::push_transcription(const std::string& text, std::optional<std::string> language,
-                                               json::value result) {
+                                               json::value result, std::optional<TranscriptionSpeaker> speaker) {
   auto f = std::make_shared<TranscriptionFrame>(text, options_.user_id, time_now_iso8601(), std::move(language));
   f->result = std::move(result);
+  f->speaker = std::move(speaker);
   co_await push_frame(f);
 }
 
 Awaitable<void> STTService::push_interim_transcription(const std::string& text, std::optional<std::string> language,
-                                                       json::value result) {
+                                                       json::value result, std::optional<TranscriptionSpeaker> speaker) {
   auto f = std::make_shared<InterimTranscriptionFrame>(text, options_.user_id, time_now_iso8601(), std::move(language));
   f->result = std::move(result);
+  f->speaker = std::move(speaker);
   co_await push_frame(f);
 }
 

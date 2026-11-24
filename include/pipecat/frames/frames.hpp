@@ -23,6 +23,7 @@
 #include "pipecat/metrics/metrics.hpp"
 #include "pipecat/utils/asyncio.hpp"
 #include "pipecat/expressive/expression.hpp"
+#include "pipecat/expressive/perception.hpp"
 #include "pipecat/utils/context/llm_context_summarization.hpp"
 #include "pipecat/utils/errors.hpp"
 
@@ -306,6 +307,15 @@ struct AggregatedTextProgressFrame : DataFrame {
   std::optional<std::vector<std::string>> delivery;
 };
 
+/// A speaker an STT service's diarization told apart in a transcription stream. Labels are opaque and
+/// provider-specific; numbers count speakers in the order they first appeared in the STT service's session.
+/// Neither is a participant identity.
+struct TranscriptionSpeaker {
+  std::string label;
+  int number = 0;
+  bool operator==(const TranscriptionSpeaker&) const = default;
+};
+
 struct TranscriptionFrame : TextFrame {
   PIPECAT_FRAME(TranscriptionFrame)
   TranscriptionFrame() = default;
@@ -320,6 +330,10 @@ struct TranscriptionFrame : TextFrame {
   std::optional<std::string> language;
   json::value result;
   bool finalized = false;
+  /// The speaker the STT service's diarization assigned to these words, if it diarizes.
+  std::optional<TranscriptionSpeaker> speaker;
+  /// How the user said these words, as a perception producer read it (expressive conversation).
+  std::optional<std::vector<PerceptionSignal>> perception;
 };
 
 /// Confirms that the transcription of an utterance is complete, when the confirmation arrives with no
@@ -344,6 +358,8 @@ struct InterimTranscriptionFrame : TextFrame {
   std::string timestamp;
   std::optional<std::string> language;
   json::value result;
+  std::optional<TranscriptionSpeaker> speaker;
+  std::optional<std::vector<PerceptionSignal>> perception;
 };
 
 struct EagerTranscriptionFrame : TextFrame {
@@ -352,6 +368,8 @@ struct EagerTranscriptionFrame : TextFrame {
   std::string timestamp;
   std::optional<std::string> language;
   json::value result;
+  std::optional<TranscriptionSpeaker> speaker;
+  std::optional<std::vector<PerceptionSignal>> perception;
 };
 
 struct TranslationFrame : TextFrame {
@@ -383,6 +401,8 @@ struct LLMContextUserTurnFrame : DataFrame {
   PIPECAT_FRAME(LLMContextUserTurnFrame)
   std::string text;
   std::string timestamp;
+  /// The turn's reading of how the user spoke, merged, when expressive conversation is on.
+  std::optional<std::vector<PerceptionSignal>> perception;
   bool speculation = false;
 };
 
@@ -790,6 +810,18 @@ struct TTSMetadataFrame : ServiceMetadataFrame {
   PIPECAT_FRAME(TTSMetadataFrame)
   /// The expression tags the service performs (expressive conversation), or unset.
   std::optional<ExpressionCapabilities> expression;
+};
+
+/// Broadcast at start by a processor that perceives how the user spoke (an STT service or a processor of its
+/// own), declaring the signals it reports. Expressive conversation (alpha).
+struct PerceptionMetadataFrame : ServiceMetadataFrame {
+  PIPECAT_FRAME(PerceptionMetadataFrame)
+  PerceptionCapabilities perception;
+};
+/// Broadcast by a processor that tags the LLM's replies itself: the LLM is then taught no tags. Expressive
+/// conversation (alpha).
+struct ExpressionMetadataFrame : ServiceMetadataFrame {
+  PIPECAT_FRAME(ExpressionMetadataFrame)
 };
 
 struct WorkerSystemFrame : SystemFrame {
