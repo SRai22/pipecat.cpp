@@ -159,6 +159,40 @@ BOOST_AUTO_TEST_CASE(twilio_interruption_resets_the_output_resampler) {
   }());
 }
 
+namespace {
+struct RateSerializer : FrameSerializer {
+  using FrameSerializer::FrameSerializer;
+  Awaitable<std::optional<SerializedFrame>> serialize(FramePtr f) override {
+    auto* a = frame_cast<AudioRawFrame>(f);
+    co_return a ? std::optional<SerializedFrame>{{true, resample_audio_out(*a)}} : std::nullopt;
+  }
+  Awaitable<FramePtr> deserialize(const SerializedFrame& d) override {
+    co_return std::make_shared<InputAudioRawFrame>(resample_audio_in(d.data), sample_rate_, 1);
+  }
+};
+}  // namespace
+
+BOOST_AUTO_TEST_CASE(base_serializer_converts_to_and_from_the_wire_rate) {
+  run_sync([]() -> Awaitable<void> {
+    RateSerializer s({.audio_in_sample_rate = 8000, .audio_out_sample_rate = 8000});
+    FrameProcessorSetup setup;
+    setup.audio_in_sample_rate = 16000;
+    co_await s.setup(setup);
+    auto out = co_await s.serialize(std::make_shared<OutputAudioRawFrame>(sine(24000, 300, 0.03), 24000, 1));
+    BOOST_REQUIRE(out);
+    BOOST_TEST(out->data.size() > 8000 * 2 * 0.025);  // ~30 ms at 8 kHz, 16-bit
+    BOOST_TEST(out->data.size() < 8000 * 2 * 0.035);
+    auto in = co_await s.deserialize({true, sine(8000, 300, 0.02)});
+    BOOST_TEST(frame_cast<InputAudioRawFrame>(in)->audio.size() > 16000 * 2 * 0.015);
+    // No wire rate: audio passes through unchanged.
+    RateSerializer plain;
+    co_await plain.setup(setup);
+    auto raw = sine(24000, 300, 0.03);
+    auto same = co_await plain.serialize(std::make_shared<OutputAudioRawFrame>(raw, 24000, 1));
+    BOOST_TEST(same->data == raw);
+  }());
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_AUTO_TEST_SUITE(transports)

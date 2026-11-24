@@ -10,7 +10,9 @@ namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 namespace json = boost::json;
 
 TwilioFrameSerializer::TwilioFrameSerializer(TwilioFrameSerializerOptions options)
-    : FrameSerializer({.ignore_rtvi_messages = true}), options_(std::move(options)) {
+    : FrameSerializer({.ignore_rtvi_messages = true,
+                      .audio_in_sample_rate = options.twilio_sample_rate,
+                      .audio_out_sample_rate = options.twilio_sample_rate}), options_(std::move(options)) {
   if (options_.auto_hang_up && (!options_.call_sid || !options_.account_sid || !options_.auth_token)) {
     logger::warning("TwilioFrameSerializer: auto_hang_up needs call_sid, account_sid and auth_token; disabling it");
     options_.auto_hang_up = false;
@@ -18,7 +20,8 @@ TwilioFrameSerializer::TwilioFrameSerializer(TwilioFrameSerializerOptions option
 }
 
 Awaitable<void> TwilioFrameSerializer::setup(const FrameProcessorSetup& setup) {
-  sample_rate_ = options_.sample_rate.value_or(setup.audio_in_sample_rate);
+  co_await FrameSerializer::setup(setup);
+  if (options_.sample_rate) sample_rate_ = *options_.sample_rate;
   co_return;
 }
 
@@ -30,11 +33,11 @@ Awaitable<std::optional<SerializedFrame>> TwilioFrameSerializer::serialize(Frame
   }
   if (is<InterruptionFrame>(frame)) {
     // The end of the interrupted reply must not leak into the next one.
-    output_resampler_.reset();
+    reset_audio_out();
     co_return SerializedFrame{false, json::serialize(json::object{{"event", "clear"}, {"streamSid", options_.stream_sid}})};
   }
   if (auto* a = frame_cast<AudioRawFrame>(frame)) {
-    auto pcm = output_resampler_.resample(a->audio, a->sample_rate, options_.twilio_sample_rate);
+    auto pcm = resample_audio_out(*a);
     if (pcm.empty()) co_return std::nullopt;
     json::object msg{{"event", "media"},
                      {"streamSid", options_.stream_sid},
@@ -68,7 +71,7 @@ Awaitable<FramePtr> TwilioFrameSerializer::deserialize(const SerializedFrame& da
     auto* payload = media->as_object().if_contains("payload");
     if (!payload || !payload->is_string()) co_return nullptr;
     auto pcm = ulaw_to_pcm16(base64_decode(payload->as_string()));
-    pcm = input_resampler_.resample(pcm, options_.twilio_sample_rate, sample_rate_);
+    pcm = resample_audio_in(pcm);
     if (pcm.empty()) co_return nullptr;
     co_return std::make_shared<InputAudioRawFrame>(std::move(pcm), sample_rate_, 1);
   }

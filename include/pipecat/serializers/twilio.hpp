@@ -38,10 +38,7 @@ class TwilioFrameSerializer : public FrameSerializer {
   Awaitable<void> hang_up_call();
 
   TwilioFrameSerializerOptions options_;
-  int sample_rate_ = 16000;
   bool hangup_attempted_ = false;
-  StreamResampler input_resampler_;
-  StreamResampler output_resampler_;
 };
 
 }  // namespace pipecat
