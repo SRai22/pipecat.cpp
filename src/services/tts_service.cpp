@@ -122,6 +122,11 @@ void TTSService::queue_audio_with_words(AudioContext& ctx, std::shared_ptr<TTSAu
   }
 }
 
+double TTSService::audio_position(const std::string& context_id) const {
+  auto it = contexts_.find(context_id);
+  return it == contexts_.end() ? 0.0 : it->second->audio_secs;
+}
+
 Awaitable<void> TTSService::add_word_timestamps(const std::string& context_id, std::vector<WordTime> words,
                                                 bool includes_inter_frame_spaces) {
   auto it = contexts_.find(context_id);

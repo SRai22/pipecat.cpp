@@ -115,6 +115,9 @@ class TTSService : public AIService {
   /// ends are placed at its end. `includes_inter_frame_spaces` is for words that carry their own spacing.
   Awaitable<void> add_word_timestamps(const std::string& context_id, std::vector<WordTime> words,
                                       bool includes_inter_frame_spaces = false);
+  /// Seconds of audio queued in the context so far: where a word reported now, with a time relative to
+  /// the audio about to be appended, starts in the context's audio. 0 for an unknown context.
+  double audio_position(const std::string& context_id) const;
   /// Marks the context complete; it is closed once its frames are out.
   Awaitable<void> remove_audio_context(const std::string& context_id);
 

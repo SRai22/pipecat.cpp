@@ -223,7 +223,7 @@ Awaitable<void> ElevenLabsTTSService::on_message(WebsocketMessage m) {
     if (auto partial = partial_word_.find(context_id); partial != partial_word_.end()) {
       auto word = std::move(partial->second);
       partial_word_.erase(partial);
-      co_await push_word(context_id, std::move(word));
+      co_await add_word_timestamps(context_id, {{std::move(word.text), word.start}});
     }
     co_await remove_audio_context(context_id);
     co_return;
@@ -242,47 +242,35 @@ Awaitable<void> ElevenLabsTTSService::on_message(WebsocketMessage m) {
     co_await push_error("ElevenLabs error: " + json::serialize(*err));
 }
 
-Awaitable<void> ElevenLabsTTSService::push_word(const std::string& context_id, std::string word) {
-  if (word.empty()) co_return;
-  auto t = std::make_shared<TTSTextFrame>(std::move(word), "word");
-  t->context_id = context_id;
-  t->will_be_spoken = true;
-  co_await append_to_audio_context(context_id, t);
-}
-
 Awaitable<void> ElevenLabsTTSService::append_aligned_audio(const std::string& context_id, std::string pcm,
                                                            const json::object* alignment) {
-  // `alignment` times each character from the start of this chunk's audio. A word's frame goes into the
-  // audio where the word starts, so the output transport sends it as that word plays. A word that began in
-  // an earlier chunk is placed at the start of the chunk where it ends.
+  // `alignment` times each character from the start of this chunk's audio. Each word is reported to the base
+  // with its start in the context's audio, so its frame goes into the audio where the word starts. A word
+  // that began in an earlier chunk is reported when it ends, and goes in at the start of that chunk.
   const json::array* chars = nullptr;
   const json::array* starts = nullptr;
   if (auto* c = alignment->if_contains("chars"); c && c->is_array()) chars = &c->as_array();
   if (auto* s = alignment->if_contains("charStartTimesMs"); s && s->is_array()) starts = &s->as_array();
   auto& partial = partial_word_[context_id];
-  const double bytes_per_ms = sample_rate() * 2 / 1000.0;
-  size_t word_start_byte = 0;
-  size_t written = 0;
+  const double chunk_start = audio_position(context_id);
+  std::vector<WordTime> words;
   for (size_t i = 0; chars && i < chars->size(); ++i) {
     if (!(*chars)[i].is_string()) continue;
     std::string ch((*chars)[i].as_string());
     const bool space = ch.empty() || std::all_of(ch.begin(), ch.end(), [](unsigned char c) { return std::isspace(c); });
     if (space) {
-      if (partial.empty()) continue;
-      auto end = std::min(std::max(word_start_byte, written), pcm.size());
-      if (end > written) co_await append_audio(context_id, pcm.substr(written, end - written));
-      written = std::max(written, end);
-      co_await push_word(context_id, std::exchange(partial, {}));
+      if (!partial.text.empty()) words.push_back({std::exchange(partial.text, {}), partial.start});
       continue;
     }
-    if (partial.empty()) {
+    if (partial.text.empty()) {
       double ms = 0;
       if (starts && i < starts->size() && (*starts)[i].is_number()) ms = (*starts)[i].to_number<double>();
-      word_start_byte = std::min(static_cast<size_t>(std::max(ms, 0.0) * bytes_per_ms) & ~size_t{1}, pcm.size());
+      partial.start = chunk_start + std::max(ms, 0.0) / 1000.0;
     }
-    partial += ch;
+    partial.text += ch;
   }
-  if (written < pcm.size()) co_await append_audio(context_id, pcm.substr(written));
+  co_await add_word_timestamps(context_id, std::move(words));
+  co_await append_audio(context_id, std::move(pcm));
 }
 
 }  // namespace pipecat

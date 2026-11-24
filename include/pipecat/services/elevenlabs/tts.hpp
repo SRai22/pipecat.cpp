@@ -82,7 +82,6 @@ class ElevenLabsTTSService : public TTSService {
   Awaitable<void> on_message(WebsocketMessage msg);
   Awaitable<void> append_aligned_audio(const std::string& context_id, std::string pcm,
                                        const boost::json::object* alignment);
-  Awaitable<void> push_word(const std::string& context_id, std::string word);
 
   ElevenLabsTTSOptions eleven_;
   std::unique_ptr<WebsocketConnection> ws_;
@@ -94,7 +93,12 @@ class ElevenLabsTTSService : public TTSService {
   /// Closed contexts whose turn has ended: the `isFinal` still on its way is the one that ends them.
   std::set<std::string> finish_on_final_;
   /// Per context, the word whose characters have started arriving but not ended yet.
-  std::map<std::string, std::string> partial_word_;
+/// A word whose end has not arrived yet, with where it starts in the context's audio (seconds).
+  struct PartialWord {
+    std::string text;
+    double start = 0;
+  };
+  std::map<std::string, PartialWord> partial_word_;
 };
 
 }  // namespace pipecat
