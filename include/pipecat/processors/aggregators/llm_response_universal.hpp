@@ -219,6 +219,9 @@ class LLMAssistantAggregator : public LLMContextAggregator {
   Awaitable<bool> maybe_append_image_to_context(const UserImageRawFrame& frame);
   Awaitable<void> handle_text(const TextFrame& frame);
   void update_function_call_result(const std::string& tool_call_id, const std::string& result);
+  /// Whether an async call's final result goes into a developer message because the conversation moved on:
+  /// a user or developer message follows its "started" placeholder, or the placeholder is gone.
+  bool is_deferred(const FunctionCallInProgressFrame& in_progress) const;
   Awaitable<void> trigger_assistant_turn_started();
   Awaitable<void> trigger_assistant_turn_stopped(bool interrupted = false);
 

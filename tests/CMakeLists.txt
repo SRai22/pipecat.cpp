@@ -1,6 +1,7 @@
 # Test sources are listed explicitly; a new test file must be added here.
 add_executable(pipecat_tests
   main.cpp
+  test_async_tools.cpp
   test_asyncio.cpp
   test_audio_buffer.cpp
   test_behavior_checks.cpp

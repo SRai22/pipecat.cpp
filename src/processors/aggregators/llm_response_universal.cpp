@@ -1,6 +1,7 @@
 #include "pipecat/processors/aggregators/llm_response_universal.hpp"
 
 #include "pipecat/clocks/clocks.hpp"
+#include "pipecat/processors/aggregators/async_tool_messages.hpp"
 #include "pipecat/utils/image.hpp"
 
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
@@ -509,8 +510,16 @@ Awaitable<void> LLMAssistantAggregator::process_frame(FramePtr frame, FrameDirec
   } else if (is<LLMRunFrame>(frame)) {
     co_await push_context_frame(FrameDirection::Upstream);
   } else if (auto* a = frame_cast<LLMMessagesAppendFrame>(frame)) {
+    // Treated like a function call result that runs the LLM: held while the bot speaks, owed while the user
+    // speaks, and bundled with the appends and results queued behind it. Run at once, a message appended
+    // mid-sentence runs the model on a context that lacks the answer in progress.
     add_messages(a->messages);
-    if (a->run_llm.value_or(false)) co_await push_context_frame(FrameDirection::Upstream);
+    if (a->run_llm.value_or(false)) context_push_owed_ = true;
+    if (context_push_owed_ && !user_speaking_) {
+      co_await maybe_push_context();
+    } else if (context_push_owed_) {
+      logger::debug("{}: User is speaking - context frame push owed until the turn ends.", name());
+    }
   } else if (auto* u = frame_cast<LLMMessagesUpdateFrame>(frame)) {
     set_messages(u->messages);
     if (u->run_llm.value_or(false)) co_await push_context_frame(FrameDirection::Upstream);
@@ -606,9 +615,7 @@ Awaitable<void> LLMAssistantAggregator::handle_function_call_in_progress(const F
     context_->add_message({{"role", "tool"}, {"content", "IN_PROGRESS"}, {"tool_call_id", frame.tool_call_id}});
   } else {
     // An async call: the LLM is told it started and gets the result later.
-    context_->add_message({{"role", "tool"},
-                           {"content", json::serialize(json::object{{"status", "started"}})},
-                           {"tool_call_id", frame.tool_call_id}});
+    context_->add_message(async_tool_messages::build_started_message(frame.tool_call_id));
   }
   auto copy = std::make_shared<FunctionCallInProgressFrame>(frame);
   function_calls_in_progress_[frame.tool_call_id] = copy;
@@ -639,18 +646,19 @@ Awaitable<void> LLMAssistantAggregator::handle_function_call_result(const Functi
   std::string result = frame.result.is_null() ? "COMPLETED" : json::serialize(frame.result);
 
   if (is_final) {
+    bool deferred = is_deferred(*in_progress);
     function_calls_in_progress_.erase(it);
-    if (in_progress->cancel_on_interruption) {
-      update_function_call_result(frame.tool_call_id, result);
+    if (deferred) {
+      // The conversation moved on while the call ran: the model hears of the result in a developer message,
+      // not in the tool message it has already seen.
+      context_->add_message(async_tool_messages::build_final_result_message(frame.tool_call_id, result));
     } else {
-      context_->add_message({{"role", "tool"},
-                             {"content", json::serialize(json::object{{"status", "finished"}, {"result", result}})},
-                             {"tool_call_id", frame.tool_call_id}});
+      update_function_call_result(frame.tool_call_id, result);
     }
+  } else if (frame.result.is_null()) {
+    logger::warning("{} result_callback called with is_final=false but no result!", name());
   } else {
-    context_->add_message({{"role", "tool"},
-                           {"content", json::serialize(json::object{{"status", "update"}, {"result", result}})},
-                           {"tool_call_id", frame.tool_call_id}});
+    context_->add_message(async_tool_messages::build_intermediate_result_message(frame.tool_call_id, result));
   }
 
   bool run_llm = false;
@@ -730,6 +738,30 @@ Awaitable<void> LLMAssistantAggregator::maybe_push_context() {
   }
 }
 
+bool LLMAssistantAggregator::is_deferred(const FunctionCallInProgressFrame& in_progress) const {
+  if (in_progress.cancel_on_interruption) return false;
+  auto field = [](const json::object& o, const char* key) -> std::string_view {
+    auto* v = o.if_contains(key);
+    return v && v->is_string() ? std::string_view(v->as_string()) : std::string_view();
+  };
+  bool after_placeholder = false;
+  for (auto& message : context_->messages()) {
+    if (!message.is_object() || is_llm_specific_message(message.as_object())) continue;
+    auto& m = message.as_object();
+    auto role = field(m, "role");
+    if (!after_placeholder) {
+      after_placeholder = role == "tool" && field(m, "tool_call_id") == in_progress.tool_call_id;
+      continue;
+    }
+    // A sibling's placeholder or result, or assistant output, leaves the call undeferred.
+    if (role == "tool" || role == "assistant") continue;
+    auto payload = async_tool_messages::parse_message(message);
+    if (payload && payload->tool_call_id != in_progress.tool_call_id) continue;  // A sibling's update or result.
+    return true;
+  }
+  return !after_placeholder;
+}
+
 Awaitable<void> LLMAssistantAggregator::handle_function_call_cancel(const FunctionCallCancelFrame& frame) {
   logger::debug("{} FunctionCallCancelFrame: [{}:{}]", name(), frame.function_name, frame.tool_call_id);
   function_calls_image_results_.erase(frame.tool_call_id);
@@ -739,9 +771,9 @@ Awaitable<void> LLMAssistantAggregator::handle_function_call_cancel(const Functi
   if (call->cancel_on_interruption) {
     update_function_call_result(frame.tool_call_id, "CANCELLED");
   } else {
-    context_->add_message({{"role", "tool"},
-                           {"content", json::serialize(json::object{{"status", "cancelled"}})},
-                           {"tool_call_id", frame.tool_call_id}});
+    // Settled through the channel results use, whether or not the conversation moved on: the notice says the
+    // call did not complete.
+    context_->add_message(async_tool_messages::build_cancelled_message(frame.tool_call_id));
   }
   function_calls_in_progress_.erase(it);
   if (!frame.run_llm || user_speaking_) co_return;

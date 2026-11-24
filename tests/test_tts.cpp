@@ -83,7 +83,7 @@ BOOST_AUTO_TEST_CASE(speak_frame_is_its_own_turn) {
   auto result = run_sync(run_test(tts, {.frames_to_send = {std::make_shared<TTSSpeakFrame>("Welcome!")},
                                         .expected_down_frames = std::vector{
                                             frame_type<TTSMetadataFrame>(), frame_type<TTSStartedFrame>(), frame_type<TTSAudioRawFrame>(),
-                                            frame_type<TTSTextFrame>(), frame_type<TTSStoppedFrame>()}}));
+                                            frame_type<TTSTextFrame>(), frame_type<TTSStoppedFrame>(), frame_type<LLMAssistantPushAggregationFrame>()}}));
 }
 
 BOOST_AUTO_TEST_CASE(streaming_audio_keeps_order) {

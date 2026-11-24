@@ -115,6 +115,9 @@ class TTSService : public AIService {
     bool received_audio = false;
     /// False for speech an interruption must not cut (an uninterruptible TTSSpeakFrame).
     bool interruptible = true;
+    /// Whether the assistant aggregator is told to commit the spoken text once the context ends (a
+    /// standalone TTSSpeakFrame, which no LLM response closes).
+    bool push_assistant_aggregation = false;
     /// The first byte of a 16-bit sample split across two audio chunks, carried to the next.
     std::string carry;
   };

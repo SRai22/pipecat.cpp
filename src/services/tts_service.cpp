@@ -247,6 +247,9 @@ Awaitable<void> TTSService::process_frame(FramePtr frame, FrameDirection directi
     // Spoken as a turn of its own, even in the middle of an LLM response.
     auto saved = std::exchange(turn_context_id_, std::nullopt);
     co_await speak_text(speak->text, speak->text_type, speak->append_to_context, speak->interruptible);
+    // Inside an LLM response its end commits the text; on its own, the speech does once it is out.
+    if (turn_context_id_ && speak->append_to_context && !saved)
+      if (auto it = contexts_.find(*turn_context_id_); it != contexts_.end()) it->second->push_assistant_aggregation = true;
     co_await finish_turn();
     turn_context_id_ = saved;
   } else if (text && !skip && !is_any<TranscriptionFrame, InterimTranscriptionFrame, EagerTranscriptionFrame>(frame) &&
@@ -345,6 +348,11 @@ Awaitable<void> TTSService::drain_context(std::shared_ptr<AudioContext> ctx) {
     auto stopped = std::make_shared<TTSStoppedFrame>(ctx->id);
     stopped->interruptible = ctx->interruptible;
     co_await push_frame(stopped);
+  }
+  if (ctx->push_assistant_aggregation) {
+    auto commit = std::make_shared<LLMAssistantPushAggregationFrame>();
+    commit->interruptible = ctx->interruptible;
+    co_await push_frame(commit);
   }
   auto context_id = ctx->id;
   bool received_audio = ctx->received_audio;
