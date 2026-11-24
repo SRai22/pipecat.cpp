@@ -119,7 +119,7 @@ BOOST_AUTO_TEST_CASE(request_has_the_expected_url_headers_and_form) {
   BOOST_TEST(parts[0].filename == "audio.wav");
   BOOST_TEST(parts[0].content_type == "audio/x-wav");
   BOOST_TEST(parts[0].data.substr(0, 4) == "RIFF");
-  BOOST_TEST(parts[0].data.size() == 44u + 2 * 3200u);
+  BOOST_TEST(parts[0].data.size() == 44u + 2 * 3200u + 16000u);
 
   auto fields = fields_of(req);
   BOOST_TEST(fields["model_id"] == std::vector<std::string>{"scribe_v2"});
@@ -223,7 +223,7 @@ BOOST_AUTO_TEST_CASE(a_subclass_can_wrap_transcribe) {
   auto stt = std::make_shared<TaggingSTT>(options);
   auto r = run_sync(run_test(stt, {.frames_to_send = one_utterance()}));
   BOOST_REQUIRE_EQUAL(stt->wav_sizes.size(), 1u);
-  BOOST_TEST(stt->wav_sizes[0] == 44u + 2 * 3200u);
+  BOOST_TEST(stt->wav_sizes[0] == 44u + 2 * 3200u + 16000u);
   auto t = transcripts(r.down);
   BOOST_REQUIRE_EQUAL(t.size(), 1u);
   BOOST_TEST(t[0]->text == "tagged");

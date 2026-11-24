@@ -24,11 +24,14 @@ struct DiscardCommandFrame : SystemFrame {
 /// Records each segment it is given and answers with a transcript, optionally late or failing.
 class MockSegmentedSTT : public SegmentedSTTService {
  public:
-  explicit MockSegmentedSTT(bool wav = true, double delay_secs = 0, bool fail_first = false)
-      : SegmentedSTTService(boost::json::object{}, STTServiceOptions{}, "MockSegmentedSTT"),
+  explicit MockSegmentedSTT(bool wav = true, double delay_secs = 0, bool fail_first = false,
+                            std::optional<int> sample_rate = std::nullopt)
+      : SegmentedSTTService(boost::json::object{}, STTServiceOptions{.sample_rate = sample_rate}, "MockSegmentedSTT"),
         wav_(wav),
         delay_secs_(delay_secs),
-        fail_first_(fail_first) {}
+        fail_first_(fail_first) {
+    set_trailing_silence_secs(0);  // exact segment sizes; the silence has a test of its own
+  }
 
   bool wants_wav_segments() const override { return wav_; }
 
@@ -180,6 +183,57 @@ BOOST_AUTO_TEST_CASE(a_segment_without_a_transcript_leaves_no_timer_behind) {
   auto r = run_sync(run_test(stt, {.frames_to_send = {started(), audio(1), stopped(), short_sleep()}}));
   BOOST_TEST(stt->segments.size() == 1u);
   BOOST_TEST(transcripts(r.down).empty());
+}
+
+BOOST_AUTO_TEST_CASE(a_segment_is_padded_with_trailing_silence) {
+  auto stt = std::make_shared<MockSegmentedSTT>();
+  stt->set_trailing_silence_secs(0.5);
+  run_sync(run_test(stt, {.frames_to_send = {started(), audio(7), stopped()}}));
+  BOOST_REQUIRE_EQUAL(stt->segments.size(), 1u);
+  auto& seg = stt->segments[0];
+  BOOST_REQUIRE_EQUAL(seg.size(), 44u + CHUNK_BYTES + 16000u);
+  BOOST_TEST(static_cast<int>(static_cast<unsigned char>(seg[44 + CHUNK_BYTES - 1])) == 7);
+  BOOST_TEST(static_cast<int>(static_cast<unsigned char>(seg.back())) == 0);
+}
+
+BOOST_AUTO_TEST_CASE(a_slow_segment_does_not_hold_up_the_frames_behind_it) {
+  auto stt = std::make_shared<MockSegmentedSTT>(true, 0.3);
+  auto r = run_sync(run_test(stt, {.frames_to_send = {started(), audio(1), stopped(), std::make_shared<SleepFrame>(0.05),
+                                                      std::make_shared<TextFrame>("marker")}}));
+  auto marker_at = index_of(r.down, [](const FramePtr& f) { return is<TextFrame>(f) && !is<TranscriptionFrame>(f); });
+  auto transcript_at = index_of(r.down, frame_type<TranscriptionFrame>());
+  BOOST_REQUIRE_LT(marker_at, r.down.size());
+  BOOST_REQUIRE_LT(transcript_at, r.down.size());
+  BOOST_TEST(marker_at < transcript_at);
+}
+
+BOOST_AUTO_TEST_CASE(queued_segments_are_transcribed_in_order_and_before_the_service_stops) {
+  auto stt = std::make_shared<MockSegmentedSTT>(true, 0.2);
+  auto r = run_sync(run_test(
+      stt, {.frames_to_send = {started(), audio(1), stopped(), started(), audio(2), stopped()}}));
+  auto t = transcripts(r.down);
+  BOOST_REQUIRE_EQUAL(t.size(), 2u);
+  BOOST_TEST(t[0]->text == "segment 1");
+  BOOST_TEST(t[1]->text == "segment 2");
+}
+
+BOOST_AUTO_TEST_CASE(a_transcript_is_not_finalized_once_the_user_speaks_again) {
+  auto stt = std::make_shared<MockSegmentedSTT>(true, 0.3);
+  auto r = run_sync(run_test(stt, {.frames_to_send = {started(), audio(1), stopped(), std::make_shared<SleepFrame>(0.05),
+                                                      started(), audio(2)}}));
+  auto t = transcripts(r.down);
+  BOOST_REQUIRE_EQUAL(t.size(), 1u);
+  BOOST_TEST(!t[0]->finalized);
+}
+
+BOOST_AUTO_TEST_CASE(audio_is_resampled_to_the_service_rate) {
+  auto stt = std::make_shared<MockSegmentedSTT>(true, 0, false, 8000);
+  run_sync(run_test(stt, {.frames_to_send = {started(), audio(1), audio(1), audio(1), stopped()}}));
+  BOOST_REQUIRE_EQUAL(stt->segments.size(), 1u);
+  auto& seg = stt->segments[0];
+  BOOST_TEST(le32(seg, 24) == 8000u);
+  // 300 ms at 8 kHz is 4800 bytes; the filter's edge may trim a few samples.
+  BOOST_TEST((seg.size() - 44 > 4600u && seg.size() - 44 <= 4800u));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

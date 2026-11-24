@@ -46,10 +46,13 @@ Awaitable<void> STTService::process_frame(FramePtr frame, FrameDirection directi
 
   if (auto* audio = frame_cast<AudioRawFrame>(frame); audio && is<InputAudioRawFrame>(frame)) {
     if (!muted_) {
-      if (sample_rate_ > 0) audio_seconds_ += static_cast<double>(audio->audio.size()) / 2 / sample_rate_;
+      int rate = send_sample_rate();
+      auto pcm = rate > 0 && audio->sample_rate != rate ? send_resampler_.resample(audio->audio, audio->sample_rate, rate)
+                                                        : audio->audio;
+      if (rate > 0) audio_seconds_ += static_cast<double>(pcm.size()) / 2 / rate;
       std::exception_ptr error;
       try {
-        co_await run_stt(audio->audio);
+        co_await run_stt(pcm);
       } catch (...) {
         error = std::current_exception();
       }
@@ -65,6 +68,8 @@ Awaitable<void> STTService::process_frame(FramePtr frame, FrameDirection directi
   if (auto* mute = frame_cast<STTMuteFrame>(frame)) {
     muted_ = mute->mute;
     logger::debug("{}: STT {}", name(), muted_ ? "muted" : "unmuted");
+    // Audio is dropped while muted, so what follows must not start with the end of what came before.
+    if (muted_) send_resampler_.reset();
   } else if (is<VADUserStartedSpeakingFrame>(frame)) {
     if (ttfb_timeout_task_) co_await cancel_task(std::exchange(ttfb_timeout_task_, nullptr));
     co_await on_user_started_speaking();

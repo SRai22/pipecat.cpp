@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 
+#include "pipecat/audio/resamplers/resampler.hpp"
 #include "pipecat/services/ai_service.hpp"
 #include "pipecat/turns/user_turn_strategies.hpp"
 
@@ -49,6 +50,9 @@ class STTService : public AIService {
   STTService(boost::json::object settings, STTServiceOptions options, const char* type_name);
 
   int sample_rate() const { return sample_rate_; }
+  /// The rate audio reaches `run_stt()` at: input audio at another rate is resampled to it. Defaults to
+  /// `sample_rate()`.
+  virtual int send_sample_rate() const { return sample_rate_; }
   bool is_muted() const { return muted_; }
   const std::string& user_id() const { return options_.user_id; }
 
@@ -109,6 +113,7 @@ class STTService : public AIService {
   bool finalize_requested_ = false;
   bool finalize_pending_ = false;
   double audio_seconds_ = 0;
+  StreamResampler send_resampler_;
   Task ttfb_timeout_task_;
 };
 
