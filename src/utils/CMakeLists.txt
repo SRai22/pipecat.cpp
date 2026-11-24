@@ -10,6 +10,7 @@ target_sources(pipecat PRIVATE
   text/pattern_pair_aggregator.cpp
   text/simple_text_aggregator.cpp
   text/skip_tags_aggregator.cpp
+  text/strip_markdown.cpp
   video_in_sampler.cpp
 )
 

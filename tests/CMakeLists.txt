@@ -14,6 +14,7 @@ add_executable(pipecat_tests
   test_llm_extension.cpp
   test_llm_tool_extensions.cpp
   test_text_aggregators.cpp
+  test_strip_markdown.cpp
   test_tts_audio_base.cpp
   test_perception.cpp
   test_live_openai_extensions.cpp
