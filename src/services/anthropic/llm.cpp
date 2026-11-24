@@ -155,7 +155,7 @@ std::vector<std::pair<std::string, std::string>> AnthropicLLMService::request_he
 }
 
 json::object AnthropicLLMService::build_request(const LLMContext& context, bool stream,
-                                                const InferenceOptions& overrides) const {
+                                                const InferenceOptions& overrides) {
   auto inv = invocation_params(context, overrides.system_instruction);
   json::object req = anthropic_.settings;
   req["model"] = setting_string("model", anthropic_.model);

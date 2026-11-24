@@ -57,7 +57,7 @@ class GeminiLLMService : public LLMService {
  public:
   explicit GeminiLLMService(GeminiLLMOptions options);
 
-  boost::json::object build_request(const LLMContext& context, const InferenceOptions& overrides = {}) const;
+  boost::json::object build_request(const LLMContext& context, const InferenceOptions& overrides = {});
   Awaitable<std::optional<std::string>> run_inference(const LLMContext& context, InferenceOptions options = {}) override;
 
   /// `generateContent` with `responseMimeType` `application/json` and `responseJsonSchema` set to

@@ -1,5 +1,6 @@
 target_sources(pipecat PRIVATE
   ai_service.cpp
+  async_tool_llm_extension.cpp
   llm_service.cpp
   segmented_stt_service.cpp
   stt_service.cpp

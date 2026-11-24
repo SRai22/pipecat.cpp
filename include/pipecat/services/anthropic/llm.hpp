@@ -52,7 +52,7 @@ class AnthropicLLMService : public LLMService {
   explicit AnthropicLLMService(AnthropicLLMOptions options);
 
   boost::json::object build_request(const LLMContext& context, bool stream,
-                                    const InferenceOptions& overrides = {}) const;
+                                    const InferenceOptions& overrides = {});
   Awaitable<std::optional<std::string>> run_inference(const LLMContext& context, InferenceOptions options = {}) override;
 
  protected:

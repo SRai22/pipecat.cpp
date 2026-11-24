@@ -49,7 +49,7 @@ std::vector<std::pair<std::string, std::string>> OpenAILLMService::request_heade
 }
 
 json::object OpenAILLMService::build_chat_completion_params(const LLMContext& context,
-                                                            const InferenceOptions& overrides) const {
+                                                            const InferenceOptions& overrides) {
   auto inv = invocation_params(context, overrides.system_instruction);
   json::object params;
   for (auto& [k, v] : settings_) params[k] = v;

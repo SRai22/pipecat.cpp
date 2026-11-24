@@ -29,6 +29,9 @@ struct FunctionSchema {
   FunctionCallHandler handler;
   /// Whether an interruption cancels the call while it runs.
   bool cancel_on_interruption = true;
+  /// Whether the LLM may cancel a running call, through a `cancel_<name>` tool advertised beside this
+  /// one. Only meaningful with `cancel_on_interruption = false`.
+  bool cancellable_by_llm = false;
   std::optional<double> timeout_secs;
 
   /// {"name", "description", "parameters": {"type": "object", "properties", "required"}}

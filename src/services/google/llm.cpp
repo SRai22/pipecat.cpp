@@ -194,7 +194,7 @@ std::vector<std::pair<std::string, std::string>> GeminiLLMService::request_heade
   return {{"x-goog-api-key", gemini_.api_key}, {"Content-Type", "application/json"}};
 }
 
-json::object GeminiLLMService::build_request(const LLMContext& context, const InferenceOptions& overrides) const {
+json::object GeminiLLMService::build_request(const LLMContext& context, const InferenceOptions& overrides) {
   auto inv = invocation_params(context, overrides.system_instruction);
   json::object req = gemini_.settings;
   req["contents"] = std::move(inv.messages);

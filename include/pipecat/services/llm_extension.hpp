@@ -2,11 +2,13 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "pipecat/adapters/llm/schemas/tools_schema.hpp"
 #include "pipecat/frames/frames.hpp"
 #include "pipecat/observers/base_observer.hpp"
 #include "pipecat/utils/asyncio.hpp"
@@ -16,6 +18,12 @@
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 class LLMService;
+
+/// What an extension is told about a tool registered with the service.
+struct RegisteredTool {
+  bool cancel_on_interruption = true;
+  bool cancellable_by_llm = false;
+};
 
 /// A pluggable feature of an `LLMService`. It can add to the service's system instruction, watch the
 /// frames the service processes, filter what the service pushes, and push frames of its own.
@@ -42,6 +50,13 @@ class LLMExtension {
   /// Standing instructions composed onto the service's system instruction, after the application's
   /// prompt, each time the service composes it.
   virtual std::optional<std::string> system_instruction() const { return std::nullopt; }
+
+  /// Tools the extension adds to every inference, each with its handler. Called before each inference
+  /// with the registered tools (by name); a tool no longer returned is withdrawn, and a name a
+  /// registered tool already has is left to it. Call `system_instruction()` after this.
+  virtual std::vector<FunctionSchema> builtin_tools(const std::map<std::string, RegisteredTool>& registered) {
+    return {};
+  }
 
   /// Watches an incoming frame before the service handles it. What this provokes reaches
   /// `filter_push_frame` after it returns.

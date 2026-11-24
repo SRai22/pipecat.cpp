@@ -110,10 +110,27 @@ class LLMService : public AIService {
 
   /// Registers a handler for `function_name` ("" handles every function
   /// without its own handler).
+  /// `cancellable_by_llm` advertises a `cancel_<name>` tool beside the function (see
+  /// `AsyncToolLLMExtension`); it needs `cancel_on_interruption = false`.
   void register_function(const std::string& function_name, FunctionCallHandler handler,
-                         bool cancel_on_interruption = true, std::optional<double> timeout_secs = std::nullopt);
+                         bool cancel_on_interruption = true, std::optional<double> timeout_secs = std::nullopt,
+                         bool cancellable_by_llm = false);
   void unregister_function(const std::string& function_name);
   bool has_function(const std::string& function_name) const;
+
+  /// A function call in flight.
+  struct RunningFunctionCall {
+    std::string function_name;
+    std::string tool_call_id;
+    boost::json::object arguments;
+    bool cancellable_by_llm = false;
+  };
+  std::vector<RunningFunctionCall> running_function_calls() const;
+  /// Cancels the call in flight with `tool_call_id`: its handler is cancelled, the call is settled
+  /// downstream as cancelled, and on_function_calls_cancelled fires. Returns whether there was one.
+  Awaitable<bool> cancel_function_call(const std::string& tool_call_id, const std::string& reason = "cancelled");
+  /// Cancels every call in flight, whether or not it survives interruptions.
+  Awaitable<std::vector<FunctionCallFromLLM>> cancel_function_calls(const std::string& reason = "cancelled");
 
   /// Summarizes the older messages of `frame.context`. Returns the summary text and the
   /// index of the last message it covers. Throws when there is nothing to summarize or
@@ -149,8 +166,9 @@ class LLMService : public AIService {
   /// Pushes response text as an LLMTextFrame.
   Awaitable<void> push_llm_text(const std::string& text);
   /// `system_override` replaces the service's system instruction when set.
+  /// Also brings the extensions' built-in tools up to date, and offers them with the context's tools.
   LLMInvocationParams invocation_params(const LLMContext& context,
-                                        const std::optional<std::string>& system_override = std::nullopt) const;
+                                        const std::optional<std::string>& system_override = std::nullopt);
 
   LLMServiceOptions options_;
 
@@ -161,6 +179,7 @@ class LLMService : public AIService {
     bool cancel_on_interruption = true;
     std::optional<double> timeout_secs;
     bool from_context = false;  ///< Registered from the context's tools.
+    bool cancellable_by_llm = false;
   };
   struct RunnerItem {
     RegistryItem item;
@@ -178,6 +197,7 @@ class LLMService : public AIService {
   std::optional<std::string> composed_system_instruction() const;
   Awaitable<void> generate_summary_task(std::shared_ptr<LLMContextSummaryRequestFrame> frame);
   void sync_registered_tool_handlers(const std::shared_ptr<ToolsSchema>& tools);
+  void sync_extension_tools();
   Awaitable<void> run_function_call(std::shared_ptr<RunnerItem> runner);
   Awaitable<void> sequential_runner_handler();
   Awaitable<std::vector<FunctionCallFromLLM>> cancel_function_call_tasks(
@@ -194,6 +214,8 @@ class LLMService : public AIService {
   std::optional<std::string> expression_instruction_;
   std::optional<bool> skip_tts_;
   std::map<std::string, RegistryItem> functions_;
+  /// The extensions' built-in tools, by name; each is also registered in `functions_`.
+  std::map<std::string, FunctionSchema> builtin_tools_;
   std::map<std::string, std::pair<Task, std::shared_ptr<RunnerItem>>> function_call_tasks_;
   Queue<std::shared_ptr<RunnerItem>> sequential_queue_;
   Task sequential_runner_task_;

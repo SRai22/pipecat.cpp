@@ -31,7 +31,7 @@ class OpenAILLMService : public LLMService {
 
   /// The JSON request body for a context.
   virtual boost::json::object build_chat_completion_params(const LLMContext& context,
-                                                           const InferenceOptions& overrides = {}) const;
+                                                           const InferenceOptions& overrides = {});
 
   Awaitable<std::optional<std::string>> run_inference(const LLMContext& context, InferenceOptions options = {}) override;
 

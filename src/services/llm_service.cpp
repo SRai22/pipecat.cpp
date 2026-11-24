@@ -7,6 +7,7 @@
 #include <typeinfo>
 
 #include "pipecat/pipeline/worker.hpp"
+#include "pipecat/services/async_tool_llm_extension.hpp"
 #include "pipecat/utils/string.hpp"
 
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
@@ -21,6 +22,7 @@ LLMService::LLMService(json::object settings, LLMServiceOptions options, std::un
   register_event_handler("on_function_calls_started");
   register_event_handler("on_function_calls_cancelled");
   register_event_handler("on_completion_timeout");
+  add_extension(std::make_shared<AsyncToolLLMExtension>());
 }
 
 LLMService::~LLMService() = default;
@@ -34,8 +36,15 @@ void LLMService::append_system_instruction(const std::string& instruction) {
 }
 
 void LLMService::register_function(const std::string& function_name, FunctionCallHandler handler,
-                                   bool cancel_on_interruption, std::optional<double> timeout_secs) {
-  functions_[function_name] = {function_name, std::move(handler), cancel_on_interruption, timeout_secs, false};
+                                   bool cancel_on_interruption, std::optional<double> timeout_secs,
+                                   bool cancellable_by_llm) {
+  if (cancellable_by_llm && cancel_on_interruption) {
+    // A synchronous call holds the LLM until it returns, so it is never running when the LLM could cancel it.
+    logger::warning("{}: '{}' sets cancellable_by_llm with cancel_on_interruption; pair it with cancel_on_interruption=false",
+                    name(), function_name);
+  }
+  functions_[function_name] = {function_name, std::move(handler), cancel_on_interruption, timeout_secs, false,
+                               cancellable_by_llm};
 }
 
 void LLMService::unregister_function(const std::string& function_name) { functions_.erase(function_name); }
@@ -104,9 +113,63 @@ void LLMService::handle_tts_metadata(const TTSMetadataFrame& frame) {
   expression_instruction_ = expression_instructions(frame.expression, policy);
 }
 
+void LLMService::sync_extension_tools() {
+  std::map<std::string, RegisteredTool> registered;
+  for (auto& [name, item] : functions_) registered[name] = {item.cancel_on_interruption, item.cancellable_by_llm};
+  std::map<std::string, FunctionSchema> wanted;
+  for (auto& e : extensions_)
+    for (auto& tool : e->builtin_tools(registered)) wanted[tool.name] = std::move(tool);
+
+  for (auto it = builtin_tools_.begin(); it != builtin_tools_.end();) {
+    if (wanted.contains(it->first)) {
+      ++it;
+    } else {
+      functions_.erase(it->first);
+      it = builtin_tools_.erase(it);
+    }
+  }
+  for (auto& [tool_name, schema] : wanted) {
+    if (builtin_tools_.contains(tool_name) || functions_.contains(tool_name) || !schema.handler) continue;
+    functions_[tool_name] = {tool_name, schema.handler, schema.cancel_on_interruption, schema.timeout_secs, false, false};
+    builtin_tools_[tool_name] = std::move(schema);
+  }
+}
+
 LLMInvocationParams LLMService::invocation_params(const LLMContext& context,
-                                                  const std::optional<std::string>& system_override) const {
-  return adapter_->get_llm_invocation_params(context, system_override ? system_override : composed_system_instruction());
+                                                  const std::optional<std::string>& system_override) {
+  sync_extension_tools();
+  auto system = system_override ? system_override : composed_system_instruction();
+  if (builtin_tools_.empty()) return adapter_->get_llm_invocation_params(context, system);
+  // The built-in tools go to this inference only; the caller's context keeps its own.
+  std::vector<FunctionSchema> standard;
+  std::map<AdapterType, boost::json::array> custom;
+  if (context.tools()) {
+    standard = context.tools()->standard_tools();
+    custom = context.tools()->custom_tools();
+  }
+  for (auto& [_, schema] : builtin_tools_) standard.push_back(schema);
+  LLMContext offered(context.messages(), std::make_shared<ToolsSchema>(std::move(standard), std::move(custom)),
+                     context.tool_choice());
+  return adapter_->get_llm_invocation_params(offered, system);
+}
+
+std::vector<LLMService::RunningFunctionCall> LLMService::running_function_calls() const {
+  std::vector<RunningFunctionCall> out;
+  for (auto& [id, entry] : function_call_tasks_) {
+    auto& runner = *entry.second;
+    out.push_back({runner.call.function_name, id, runner.call.arguments, runner.item.cancellable_by_llm});
+  }
+  return out;
+}
+
+Awaitable<bool> LLMService::cancel_function_call(const std::string& tool_call_id, const std::string& reason) {
+  auto cancelled = co_await cancel_function_call_tasks(
+      [&](const RunnerItem& r) { return r.call.tool_call_id == tool_call_id; }, reason, false);
+  co_return !cancelled.empty();
+}
+
+Awaitable<std::vector<FunctionCallFromLLM>> LLMService::cancel_function_calls(const std::string& reason) {
+  co_return co_await cancel_function_call_tasks([](const RunnerItem&) { return true; }, reason, false);
 }
 
 Awaitable<void> LLMService::process_frame(FramePtr frame, FrameDirection direction) {
@@ -177,7 +240,7 @@ void LLMService::sync_registered_tool_handlers(const std::shared_ptr<ToolsSchema
       advertised.insert(t.name);
       auto it = functions_.find(t.name);
       if (it == functions_.end() || it->second.from_context)
-        functions_[t.name] = {t.name, t.handler, t.cancel_on_interruption, t.timeout_secs, true};
+        functions_[t.name] = {t.name, t.handler, t.cancel_on_interruption, t.timeout_secs, true, t.cancellable_by_llm};
     }
   }
   std::erase_if(functions_, [&](const auto& kv) { return kv.second.from_context && !advertised.contains(kv.first); });
