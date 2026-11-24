@@ -51,6 +51,20 @@ class RateTTS : public TTSService {
   std::vector<Task> tasks_;
 };
 
+/// Reports `words` for a context, then 3200 bytes (0.1 s at 16 kHz) of audio twice.
+class WordTTS : public TTSService {
+ public:
+  WordTTS() : TTSService(json::object{}, TTSServiceOptions{.sample_rate = 16000, .stop_frame_timeout_s = 0.2}, "WordTTS") {}
+  std::vector<WordTime> words;
+
+  Awaitable<void> run_tts(const std::string&, const std::string& context_id) override {
+    co_await add_word_timestamps(context_id, words);
+    for (int i = 0; i < 2; ++i)
+      co_await append_to_audio_context(
+          context_id, std::make_shared<TTSAudioRawFrame>(std::string(3200, 'a'), 16000, 1, context_id));
+  }
+};
+
 std::vector<FramePtr> response(std::string text) {
   return {std::make_shared<LLMFullResponseStartFrame>(), std::make_shared<LLMTextFrame>(std::move(text)),
           std::make_shared<LLMFullResponseEndFrame>()};
@@ -129,6 +143,26 @@ BOOST_AUTO_TEST_CASE(speech_segment_buffer_caps_a_segment_at_max_secs) {
   BOOST_TEST(segment.size() == 400u);
   BOOST_TEST(segment.back() == 'b');
   BOOST_TEST(segment.front() == 'a');  // the last 2 s: 100 bytes of a, then the b
+}
+
+BOOST_AUTO_TEST_CASE(reported_words_are_placed_in_the_audio_where_they_start) {
+  auto tts = std::make_shared<WordTTS>();
+  tts->words = {{"one", 0.0}, {"two", 0.05}, {"three", 0.15}, {"four", 5.0}};
+  auto frames = response("Hello.");
+  frames.push_back(std::make_shared<SleepFrame>(0.5));
+  auto r = run_sync(run_test(tts, {.frames_to_send = std::move(frames)}));
+  std::string seen;  // words by name, audio by the bytes between them
+  size_t gap = 0;
+  for (auto& f : r.down) {
+    if (auto* a = frame_cast<TTSAudioRawFrame>(f)) gap += a->audio.size();
+    if (auto* t = frame_cast<TTSTextFrame>(f); t && t->text_type == "word") {
+      seen += std::to_string(gap) + ":" + t->text + " ";
+      gap = 0;
+    }
+  }
+  // 0.05 s is 1600 bytes, 0.15 s is 4800; a word after the audio ends goes in at the end (3200 left of 6400).
+  BOOST_TEST(seen == "0:one 1600:two 3200:three 1600:four ");
+  BOOST_TEST(gap == 0);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

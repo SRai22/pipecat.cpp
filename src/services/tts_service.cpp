@@ -71,9 +71,65 @@ Awaitable<void> TTSService::append_to_audio_context(const std::string& context_i
     }
     if (audio->audio.empty()) co_return;
   }
+  if (auto audio = std::dynamic_pointer_cast<TTSAudioRawFrame>(frame)) {
+    queue_audio_with_words(ctx, std::move(audio));
+    co_return;
+  }
+  queue_frame(ctx, std::move(frame));
+}
+
+void TTSService::queue_frame(AudioContext& ctx, FramePtr frame) {
   // Frames of uninterruptible speech survive an interruption too.
   frame->interruptible = frame->interruptible && ctx.interruptible;
   ctx.frames.put_nowait(std::move(frame));
+}
+
+void TTSService::queue_pending_words(AudioContext& ctx, size_t count) {
+  for (; count > 0 && !ctx.pending_words.empty(); --count) {
+    auto t = std::make_shared<TTSTextFrame>(std::move(ctx.pending_words.front().word), "word");
+    ctx.pending_words.pop_front();
+    t->context_id = ctx.id;
+    t->will_be_spoken = true;
+    t->includes_inter_frame_spaces = ctx.words_have_own_spaces;
+    queue_frame(ctx, std::move(t));
+  }
+}
+
+// Audio goes in whole unless a reported word starts inside it: then the audio is cut there and the word
+// frame goes in between the halves.
+void TTSService::queue_audio_with_words(AudioContext& ctx, std::shared_ptr<TTSAudioRawFrame> audio) {
+  const size_t unit = 2 * static_cast<size_t>(std::max(audio->num_channels, 1));
+  const double bytes_per_sec = static_cast<double>(audio->sample_rate) * unit;
+  const double chunk_secs = audio->audio.size() / bytes_per_sec;
+  size_t pos = 0;
+  while (!ctx.pending_words.empty() && ctx.pending_words.front().start < ctx.audio_secs + chunk_secs) {
+    double offset_secs = std::max(ctx.pending_words.front().start - ctx.audio_secs, 0.0);
+    size_t cut = std::min(static_cast<size_t>(std::llround(offset_secs * bytes_per_sec)) / unit * unit, audio->audio.size());
+    cut = std::max(cut, pos);
+    if (cut > pos) {
+      queue_frame(ctx, std::make_shared<TTSAudioRawFrame>(audio->audio.substr(pos, cut - pos), audio->sample_rate,
+                                                          audio->num_channels, audio->context_id));
+      pos = cut;
+    }
+    queue_pending_words(ctx, 1);
+  }
+  ctx.audio_secs += chunk_secs;
+  if (pos == 0) {
+    queue_frame(ctx, std::move(audio));
+  } else if (pos < audio->audio.size()) {
+    queue_frame(ctx, std::make_shared<TTSAudioRawFrame>(audio->audio.substr(pos), audio->sample_rate,
+                                                        audio->num_channels, audio->context_id));
+  }
+}
+
+Awaitable<void> TTSService::add_word_timestamps(const std::string& context_id, std::vector<WordTime> words,
+                                                bool includes_inter_frame_spaces) {
+  auto it = contexts_.find(context_id);
+  if (it == contexts_.end()) co_return;  // Interrupted or already closed: stale words are dropped.
+  auto& ctx = *it->second;
+  ctx.words_have_own_spaces = includes_inter_frame_spaces;
+  for (auto& w : words)
+    if (!w.word.empty()) ctx.pending_words.push_back(std::move(w));
 }
 
 Awaitable<void> TTSService::append_audio(const std::string& context_id, std::string pcm) {
@@ -84,6 +140,7 @@ Awaitable<void> TTSService::append_audio(const std::string& context_id, std::str
 Awaitable<void> TTSService::remove_audio_context(const std::string& context_id) {
   auto it = contexts_.find(context_id);
   if (it == contexts_.end()) co_return;
+  queue_pending_words(*it->second, it->second->pending_words.size());
   it->second->frames.put_nowait(nullptr);
 }
 

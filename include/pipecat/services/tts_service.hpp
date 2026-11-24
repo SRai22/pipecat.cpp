@@ -50,6 +50,14 @@ struct TTSServiceOptions {
   bool expressive = false;
 };
 
+/// A word a provider reported: seconds from the start of the context's audio. `end` is not used for
+/// placement; the word frame goes into the audio where the word starts.
+struct WordTime {
+  std::string word;
+  double start = 0;
+  std::optional<double> end;
+};
+
 /// Base class for TTS services.
 ///
 /// LLM text is aggregated into sentences, and each sentence is synthesized
@@ -101,6 +109,12 @@ class TTSService : public AIService {
   Awaitable<void> append_to_audio_context(const std::string& context_id, FramePtr frame);
   /// Convenience: wraps PCM in a TTSAudioRawFrame and appends it.
   Awaitable<void> append_audio(const std::string& context_id, std::string pcm);
+  /// Reports the words of a context, timed from the start of its audio. Each becomes a TTSTextFrame
+  /// ("word") placed in the audio where the word starts, so the output transport sends it as it plays.
+  /// A word whose time has passed goes in where the audio is now; words still waiting when the context
+  /// ends are placed at its end. `includes_inter_frame_spaces` is for words that carry their own spacing.
+  Awaitable<void> add_word_timestamps(const std::string& context_id, std::vector<WordTime> words,
+                                      bool includes_inter_frame_spaces = false);
   /// Marks the context complete; it is closed once its frames are out.
   Awaitable<void> remove_audio_context(const std::string& context_id);
 
@@ -136,10 +150,17 @@ class TTSService : public AIService {
     bool push_assistant_aggregation = false;
     /// The first byte of a 16-bit sample split across two audio chunks, carried to the next.
     std::string carry;
+    /// Seconds of audio queued so far, and the reported words not yet placed in it.
+    double audio_secs = 0;
+    std::deque<WordTime> pending_words;
+    bool words_have_own_spaces = false;
   };
   // A frame to push, a context to drain, or an event to set once everything before it is out.
   using OutputItem = std::variant<FramePtr, std::shared_ptr<AudioContext>, std::shared_ptr<Event>>;
 
+  static void queue_frame(AudioContext& ctx, FramePtr frame);
+  static void queue_pending_words(AudioContext& ctx, size_t count);
+  void queue_audio_with_words(AudioContext& ctx, std::shared_ptr<TTSAudioRawFrame> audio);
   Awaitable<void> enqueue_frame(FramePtr frame);
   std::shared_ptr<AudioContext> ensure_turn_context(bool append_to_context, bool interruptible);
   Awaitable<void> record_context_audio_outcome(const std::string& context_id, bool received_audio);

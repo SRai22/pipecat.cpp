@@ -17,6 +17,7 @@ add_executable(pipecat_tests
   test_tts_audio_base.cpp
   test_perception.cpp
   test_live_openai_extensions.cpp
+  test_live_elevenlabs_words.cpp
   test_turn_classifier.cpp
   test_wake_phrase.cpp
   test_turn_completion.cpp
