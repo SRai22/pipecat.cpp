@@ -107,6 +107,55 @@ size_t count_in(const std::vector<FramePtr>& frames) {
   return static_cast<size_t>(std::ranges::count_if(frames, [](const FramePtr& f) { return is<T>(f); }));
 }
 
+/// A service that fails every TTSSpeakFrame it gets with `category`, or records it when `category` is unset.
+class FailingLane : public FrameProcessor {
+ public:
+  explicit FailingLane(std::string lane_name) : FrameProcessor({.name = std::move(lane_name)}, "FailingLane") {}
+
+  Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override {
+    co_await FrameProcessor::process_frame(frame, direction);
+    if (is<TTSSpeakFrame>(frame)) {
+      if (fail_with) {
+        co_await push_error("lane failed", nullptr, false, fail_with);
+      } else {
+        ++spoken;
+      }
+      co_return;
+    }
+    co_await push_frame(frame, direction);
+  }
+
+  std::optional<ErrorCategory> fail_with;
+  int spoken = 0;
+};
+
+struct FailoverSetup {
+  std::vector<std::shared_ptr<FailingLane>> lanes;
+  std::shared_ptr<ServiceSwitcher> switcher;
+  std::vector<bool> usable_changes;  ///< the switcher's on_usable_changed values
+};
+
+FailoverSetup make_failover(size_t n = 2) {
+  FailoverSetup s;
+  std::vector<FrameProcessorPtr> services;
+  for (size_t i = 0; i < n; ++i) {
+    auto lane = std::make_shared<FailingLane>("fail" + std::to_string(i));
+    s.lanes.push_back(lane);
+    services.push_back(lane);
+  }
+  s.switcher = std::make_shared<ServiceSwitcher>(services, [](std::vector<FrameProcessorPtr> members) {
+    return std::make_shared<ServiceSwitcherStrategyFailover>(std::move(members));
+  });
+  s.switcher->add_event_handler("on_usable_changed", [&s](bool usable) { s.usable_changes.push_back(usable); });
+  return s;
+}
+
+std::vector<const ErrorFrame*> errors_in(const RunTestResult& r) {
+  std::vector<const ErrorFrame*> out;
+  for (auto& f : r.up)
+    if (auto* e = frame_cast<ErrorFrame>(f)) out.push_back(e);
+  return out;
+}
 }  // namespace
 
 BOOST_AUTO_TEST_SUITE(service_switcher)
@@ -246,6 +295,90 @@ BOOST_AUTO_TEST_CASE(cleanup_reaches_every_service) {
   auto s = make_setup();
   run(s, {speak()});
   for (auto& lane : s.lanes) BOOST_TEST(lane->cleaned);
+}
+
+BOOST_AUTO_TEST_CASE(a_permanent_failure_of_the_active_service_switches_to_the_next_without_an_error_getting_out) {
+  auto s = make_failover(3);
+  s.lanes[0]->fail_with = ErrorCategory::Authentication;
+  std::vector<FrameProcessor*> switched;
+  s.switcher->strategy().add_event_handler("on_service_switched", [&](FrameProcessor* f) { switched.push_back(f); });
+  auto r = run_sync(run_test(s.switcher, {.frames_to_send = {speak("a"), until([&] { return !switched.empty(); }), speak("b"),
+                                                            until([&] { return s.lanes[1]->spoken == 1; })}}));
+  BOOST_TEST(s.switcher->strategy().active_service() == s.lanes[1].get());
+  BOOST_TEST(errors_in(r).empty());
+  BOOST_TEST(s.switcher->is_usable());
+  BOOST_TEST(s.lanes[2]->spoken == 0);
+}
+
+BOOST_AUTO_TEST_CASE(failover_wraps_around_and_skips_unusable_services) {
+  auto s = make_failover(3);
+  s.lanes[2]->fail_with = ErrorCategory::Authentication;
+  run_sync([&]() -> Awaitable<void> {
+    co_await s.lanes[0]->set_usable(false);
+    co_await s.switcher->strategy().handle_frame(switch_to(s.lanes[2].get()), FrameDirection::Downstream);
+    BOOST_TEST(s.switcher->strategy().active_service() == s.lanes[2].get());
+  }());
+  s.lanes[1]->fail_with = std::nullopt;
+  auto r = run_sync(run_test(s.switcher, {.frames_to_send = {speak("a"), until([&] { return s.lanes[1]->spoken == 0 && !s.lanes[2]->is_usable(); }),
+                                                            settle(), speak("b"), until([&] { return s.lanes[1]->spoken == 1; })}}));
+  // lane2 failed; lane0 (next, wrapping) is unusable, so lane1 is chosen.
+  BOOST_TEST(s.switcher->strategy().active_service() == s.lanes[1].get());
+  BOOST_TEST(errors_in(r).empty());
+}
+
+BOOST_AUTO_TEST_CASE(when_no_service_is_usable_the_switcher_reports_the_failure_and_becomes_unusable) {
+  auto s = make_failover(2);
+  s.lanes[0]->fail_with = ErrorCategory::Authentication;
+  s.lanes[1]->fail_with = ErrorCategory::Authentication;
+  auto r = run_sync(run_test(s.switcher, {.frames_to_send = {speak("a"), until([&] { return s.switcher->strategy().active_service() == s.lanes[1].get(); }),
+                                                            speak("b"), until([&] { return !s.switcher->is_usable(); }), settle()}}));
+  BOOST_TEST(!s.switcher->is_usable());
+  auto errors = errors_in(r);
+  BOOST_REQUIRE_EQUAL(errors.size(), 1u);
+  BOOST_TEST((errors[0]->processor == s.switcher.get()));  // the switcher's, not the member's
+  BOOST_REQUIRE_EQUAL(s.usable_changes.size(), 1u);
+  BOOST_TEST(!s.usable_changes[0]);
+}
+
+BOOST_AUTO_TEST_CASE(a_transient_error_does_not_switch_and_travels_on) {
+  auto s = make_failover(2);
+  s.lanes[0]->fail_with = ErrorCategory::Server;
+  auto r = run_sync(run_test(s.switcher, {.frames_to_send = {speak("a"), wait_until_frame([](const RunTestResult& r) { return !errors_in(r).empty(); })}}));
+  BOOST_TEST(s.switcher->strategy().active_service() == s.lanes[0].get());
+  BOOST_TEST(s.lanes[0]->is_usable());
+  auto errors = errors_in(r);
+  BOOST_REQUIRE_EQUAL(errors.size(), 1u);
+  BOOST_TEST((errors[0]->processor == s.lanes[0].get()));
+}
+
+BOOST_AUTO_TEST_CASE(a_manual_switch_to_an_unusable_service_is_refused) {
+  auto s = make_failover(2);
+  run_sync([&]() -> Awaitable<void> { co_await s.lanes[1]->set_usable(false); }());
+  run_sync(run_test(s.switcher, {.frames_to_send = {switch_to(s.lanes[1].get()), settle(), speak("a"),
+                                                   until([&] { return s.lanes[0]->spoken == 1; })}}));
+  BOOST_TEST(s.switcher->strategy().active_service() == s.lanes[0].get());
+}
+
+BOOST_AUTO_TEST_CASE(a_service_that_recovers_can_be_switched_back_to) {
+  auto s = make_failover(2);
+  s.lanes[0]->fail_with = ErrorCategory::Authentication;
+  RunTestResult r;
+  run_sync([&]() -> Awaitable<void> {
+    auto ex = co_await asio::this_coro::executor;
+    asio::co_spawn(
+        ex,
+        [&]() -> Awaitable<void> {
+          co_await wait_until([&] { return s.switcher->strategy().active_service() == s.lanes[1].get(); });
+          s.lanes[0]->fail_with = std::nullopt;
+          co_await s.lanes[0]->set_usable(true);
+        },
+        asio::detached);
+    r = co_await run_test(s.switcher, {.frames_to_send = {speak("a"), until([&] { return s.switcher->strategy().active_service() == s.lanes[1].get() && s.lanes[0]->is_usable(); }),
+                                                          switch_to(s.lanes[0].get()), speak("b"),
+                                                          until([&] { return s.lanes[0]->spoken == 1; })}});
+  }());
+  BOOST_TEST(s.switcher->strategy().active_service() == s.lanes[0].get());
+  BOOST_TEST(s.lanes[0]->spoken == 1);
 }
 
 BOOST_AUTO_TEST_CASE(a_switcher_needs_at_least_one_service) {

@@ -36,8 +36,22 @@ class MockWebsocketServer {
   int port() const;
   /// "ws://127.0.0.1:<port>"
   std::string url() const;
-  /// A copy of the connections accepted so far, in order.
+  /// A copy of the connections accepted so far, in order. Refused handshakes are not listed.
   std::vector<MockWebsocketConnection> connections() const;
+
+  /// Upgrade requests received so far, accepted or refused.
+  int handshake_attempts() const;
+  /// Answers the next `count` upgrade requests with HTTP `status` instead of accepting them.
+  void refuse_handshakes(int status, int count = 1 << 30);
+  /// Stops refusing.
+  void accept_handshakes();
+  /// Closes the connection at `index`: a normal close handshake, or when `abrupt` the socket is dropped.
+  void close_connection(size_t index, bool abrupt = false);
+  /// While set, accepted connections are not read from, so a client that writes enough fills the
+  /// socket buffers and blocks. Set it before the client connects.
+  void stall_reads(bool stall);
+  /// Sends a text message to the connection at `index`.
+  void send_text(size_t index, std::string text);
 
   struct State;  ///< Implementation detail, shared with the connection coroutines.
 

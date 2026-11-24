@@ -109,11 +109,9 @@ class ElevenLabsRealtimeSTTService : public STTService {
  private:
   Awaitable<void> on_message(WebsocketMessage msg);
   Awaitable<void> send_audio(const std::string& audio, bool commit);
-  Awaitable<void> keepalive_handler();
 
   ElevenLabsRealtimeSTTOptions elevenlabs_;
   std::unique_ptr<WebsocketConnection> ws_;
-  Task keepalive_task_;
   double last_send_time_ = 0;
 };
 

@@ -50,6 +50,12 @@ class ConnectionError : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+/// The peer closed the WebSocket with a normal close handshake.
+class WebsocketClosed : public ConnectionError {
+ public:
+  using ConnectionError::ConnectionError;
+};
+
 ErrorCategory classify_http_status_code(int status_code);
 std::optional<int> extract_http_status_code(const std::exception_ptr& e);
 ErrorCategory classify_http_exception(const std::exception_ptr& e);

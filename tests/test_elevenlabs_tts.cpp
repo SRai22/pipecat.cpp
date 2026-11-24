@@ -369,4 +369,44 @@ BOOST_AUTO_TEST_CASE(without_word_timestamps_the_sentence_is_one_text_frame) {
   BOOST_TEST(texts == expected, boost::test_tools::per_element());
 }
 
+BOOST_AUTO_TEST_CASE(a_dropped_connection_closes_the_open_context_and_the_turn_continues_in_a_new_one) {
+  auto dropped = std::make_shared<bool>(false);
+  auto drop_once = wait_until_frame([dropped] {
+    if (!*dropped) {
+      *dropped = true;
+      current_server->close_connection(0, /*abrupt=*/true);
+    }
+    return current_server->connections().size() >= 2;
+  });
+  std::vector<FramePtr> frames{std::make_shared<LLMFullResponseStartFrame>(),
+                               std::make_shared<LLMTextFrame>("First sentence. "),
+                               wait_messages("First sentence"),
+                               quiet(),  // the audio for the first sentence arrives
+                               drop_once,
+                               quiet(),  // the reconnect finishes
+                               std::make_shared<LLMTextFrame>("Second sentence. "),
+                               std::make_shared<LLMFullResponseEndFrame>(),
+                               wait_messages("Second sentence")};
+  auto seen = observe({}, frames);
+  BOOST_REQUIRE_GE(seen.connections.size(), 2u);
+  auto context_of = [](const MockWebsocketConnection& c, const std::string& text) {
+    for (auto& m : c.messages) {
+      auto msg = parse_message(m);
+      auto* t = msg.if_contains("text");
+      if (t && t->is_string() && t->as_string().find(text) != std::string::npos)
+        return std::string(msg.at("context_id").as_string());
+    }
+    return std::string();
+  };
+  auto first = context_of(seen.connections[0], "First sentence");
+  auto second = context_of(seen.connections[1], "Second sentence");
+  BOOST_TEST(!first.empty());
+  BOOST_TEST(!second.empty());
+  BOOST_TEST(first != second);
+  // The audio received before the drop still played.
+  bool audio_played = false;
+  for (auto& f : seen.result.down) audio_played = audio_played || is<TTSAudioRawFrame>(f);
+  BOOST_TEST(audio_played);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

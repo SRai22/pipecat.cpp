@@ -28,6 +28,10 @@ Awaitable<FrameProcessor*> ServiceSwitcherStrategy::set_active_if_available(Fram
     logger::debug("{}: ignoring a switch to a service that is not managed here", name());
     co_return nullptr;
   }
+  if (!service->is_usable()) {
+    logger::debug("{}: not switching to {}: it is no longer usable", name(), service->name());
+    co_return nullptr;
+  }
   active_ = service;
   auto request = std::make_shared<ServiceSwitcherRequestMetadataFrame>();
   request->service = service;
@@ -42,6 +46,22 @@ Awaitable<FrameProcessor*> ServiceSwitcherStrategyManual::handle_frame(const Fra
   // By id, not lock(): a managed service is alive (the switcher holds it) even if no shared_ptr owns it.
   auto it = std::ranges::find_if(services(), [&](const FrameProcessorPtr& s) { return manual->service == s.get(); });
   co_return co_await set_active_if_available(it == services().end() ? nullptr : it->get());
+}
+
+Awaitable<FrameProcessor*> ServiceSwitcherStrategyFailover::handle_error(const ErrorFrame& error) {
+  auto failed = error.processor.lock();
+  if (!failed || failed->is_usable()) co_return nullptr;
+  auto& all = services();
+  auto active = std::ranges::find_if(all, [&](const FrameProcessorPtr& s) { return s.get() == active_service(); });
+  size_t start = active == all.end() ? 0 : static_cast<size_t>(active - all.begin());
+  for (size_t i = 1; i < all.size(); ++i) {
+    auto& candidate = all[(start + i) % all.size()];
+    if (!candidate->is_usable()) continue;
+    logger::warning("{}: {} is no longer usable, switching to {}", name(), failed->name(), candidate->name());
+    co_return co_await set_active_if_available(candidate.get());
+  }
+  logger::error("{}: {} is no longer usable and no other service is available", name(), failed->name());
+  co_return nullptr;
 }
 
 //
@@ -87,7 +107,31 @@ ServiceSwitcher::ServiceSwitcher(std::vector<FrameProcessorPtr> services, Strate
     : ServiceSwitcher(services, make_strategy(services, strategy_factory)) {}
 
 ServiceSwitcher::ServiceSwitcher(std::vector<FrameProcessorPtr> services, std::shared_ptr<ServiceSwitcherStrategy> strategy)
-    : ParallelPipeline(make_branches(services, strategy)), services_(services), strategy_(std::move(strategy)) {}
+    : ParallelPipeline(make_branches(services, strategy)), services_(services), strategy_(std::move(strategy)) {
+  // The aggregate changes when a member's does. Handlers run after the member's flag is set, so is_usable() is current.
+  for (auto& service : services_) {
+    auto id = service->add_event_handler("on_usable_changed", [this](bool) -> Awaitable<void> {
+      bool now = is_usable();
+      if (now == last_usable_) co_return;
+      last_usable_ = now;
+      co_await call_event_handler("on_usable_changed", now);
+    });
+    usable_handlers_.emplace_back(service.get(), id);
+  }
+}
+
+ServiceSwitcher::~ServiceSwitcher() {
+  for (auto& [service, id] : usable_handlers_) service->remove_event_handler("on_usable_changed", id);
+}
+
+bool ServiceSwitcher::is_usable() const {
+  return std::ranges::any_of(services_, [](const FrameProcessorPtr& s) { return s->is_usable(); });
+}
+
+Awaitable<void> ServiceSwitcher::set_usable(bool) {
+  logger::debug("{}: usability follows the services and cannot be set", name());
+  co_return;
+}
 
 Awaitable<void> ServiceSwitcher::push_frame(FramePtr frame, FrameDirection direction) {
   // A metadata request is consumed once the service it targets (the active one) has handled it.
@@ -106,10 +150,17 @@ Awaitable<void> ServiceSwitcher::push_frame(FramePtr frame, FrameDirection direc
     if (std::ranges::find(inactive_service_updates_, frame->id) != inactive_service_updates_.end()) co_return;
   }
 
-  // Let the strategy react to a non-fatal error of the active service (not to one merely passing by
-  // from another processor). The error still travels on.
-  if (auto* error = frame_cast<ErrorFrame>(frame); error && !error->fatal) {
-    if (error->processor && error->processor == strategy_->active_service()) co_await strategy_->handle_error(*error);
+  // A member's non-fatal error is the switcher's to judge; errors from other processors pass by.
+  if (auto* error = frame_cast<ErrorFrame>(frame); error && !error->fatal && error->processor) {
+    auto member = std::ranges::find_if(services_, [&](const FrameProcessorPtr& s) { return error->processor == s.get(); });
+    if (member != services_.end()) {
+      if (member->get() != strategy_->active_service()) co_return;
+      if (co_await strategy_->handle_error(*error)) co_return;
+      if (!(*member)->is_usable()) {
+        co_await push_error(error->error, error->exception, false, ErrorCategory::Unknown);
+        co_return;
+      }
+    }
   }
 
   co_await ParallelPipeline::push_frame(std::move(frame), direction);

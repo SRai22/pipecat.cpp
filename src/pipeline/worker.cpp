@@ -418,6 +418,8 @@ Awaitable<void> PipelineWorker::source_push_frame(FramePtr frame, FrameDirection
     } else if (auto processor = error->processor.lock(); processor && !processor->is_usable()) {
       co_await handle_unusable_processor(processor.get());
     } else {
+      // An error from a processor that is usable again means it recovered; it may be reported again later.
+      if (auto processor = error->processor.lock()) unusable_processors_.erase(processor.get());
       logger::warning("{}: Something went wrong: {}", name(), error->to_string());
     }
   } else if (auto probe = frame_ptr_cast<PipelineFlushFrame>(frame)) {

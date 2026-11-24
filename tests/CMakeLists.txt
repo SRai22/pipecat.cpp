@@ -18,6 +18,7 @@ add_executable(pipecat_tests
   test_rtvi.cpp
   test_segmented_stt.cpp
   test_service_switcher.cpp
+  test_service_usability.cpp
   test_services.cpp
   test_structured_inference.cpp
   test_summarization.cpp
@@ -27,6 +28,8 @@ add_executable(pipecat_tests
   test_turns.cpp
   test_video.cpp
   test_vad_processor.cpp
+  test_websocket_connection.cpp
+  test_websocket_services.cpp
 )
 target_link_libraries(pipecat_tests PRIVATE pipecat::pipecat pipecat_testing)
 if(PIPECAT_WITH_WEBRTC)

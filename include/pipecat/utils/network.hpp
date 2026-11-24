@@ -121,10 +121,15 @@ class WebsocketClient {
 
   virtual Awaitable<void> send_text(std::string text) = 0;
   virtual Awaitable<void> send_binary(std::string data) = 0;
-  /// Waits for the next message. Throws when the connection closes.
+  /// Waits for the next message. Throws `WebsocketClosed` when the peer closes normally and
+  /// `ConnectionError` when the connection was aborted.
   virtual Awaitable<WebsocketMessage> receive() = 0;
   virtual Awaitable<void> close() = 0;
   virtual bool is_open() const = 0;
+  /// Drops the transport at once, without a close handshake. Safe with a read or write pending: they
+  /// fail with `ConnectionError`, and the object stays valid until it is destroyed. `is_open()` is false
+  /// from here on.
+  virtual void abort() = 0;
 };
 
 namespace detail {

@@ -79,8 +79,8 @@ class FrameProcessor : public BaseObject, public std::enable_shared_from_this<Fr
   explicit FrameProcessor(Options options = {}, const char* type_name = "FrameProcessor");
   ~FrameProcessor() override;
 
-  bool is_usable() const { return is_usable_; }
-  Awaitable<void> set_usable(bool is_usable);
+  virtual bool is_usable() const { return is_usable_; }
+  virtual Awaitable<void> set_usable(bool is_usable);
 
   /// Sub-processors of compound processors (pipelines).
   virtual std::vector<FrameProcessorPtr> processors() const { return {}; }

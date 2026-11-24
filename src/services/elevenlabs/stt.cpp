@@ -48,23 +48,32 @@ ElevenLabsRealtimeSTTService::ElevenLabsRealtimeSTTService(ElevenLabsRealtimeSTT
     : STTService(json::object{{"model", options.model}, {"language", options.language}}, options.stt,
                  "ElevenLabsRealtimeSTTService"),
       elevenlabs_(std::move(options)) {
+  WebsocketConnectionOptions ws_options;
+  // Silence keeps the session open while the user is quiet.
+  ws_options.keepalive_interval = 1.0;
+  ws_options.send_keepalive = [this]() -> Awaitable<void> {
+    if (now_secs() - last_send_time_ < KEEPALIVE_SECS) co_return;
+    co_await send_audio(std::string(static_cast<size_t>(sample_rate() / 10) * 2, '\0'), false);
+  };
   ws_ = std::make_unique<WebsocketConnection>(
       *this,
       [this]() { return WebsocketClient::connect(build_url(), {{"xi-api-key", elevenlabs_.api_key}}); },
       [this](WebsocketMessage m) { return on_message(std::move(m)); },
-      [this](std::exception_ptr e) -> Awaitable<void> {
-        co_await push_error("ElevenLabs connection error: " + exception_message(e), e);
+      [this](std::exception_ptr e, bool permanent) -> Awaitable<void> {
+        co_await push_error("ElevenLabs connection error: " + exception_message(e), e, false, std::nullopt, permanent);
         co_await call_event_handler("on_connection_error", exception_message(e));
       },
-      [this]() -> Awaitable<void> { co_await call_event_handler("on_connected"); });
+      [this]() -> Awaitable<void> { co_await call_event_handler("on_connected"); }, std::move(ws_options));
 }
 
 ElevenLabsRealtimeSTTService::~ElevenLabsRealtimeSTTService() = default;
 
 std::string ElevenLabsRealtimeSTTService::build_url() const {
   auto b = [](bool v) { return v ? "true" : "false"; };
-  auto url = std::format("wss://{}/v1/speech-to-text/realtime?model_id={}&audio_format={}&commit_strategy={}",
-                         elevenlabs_.base_url, url_encode(setting_string("model", elevenlabs_.model)),
+  // A base URL with a scheme is used as given (a test points it at a local ws:// server).
+  bool has_scheme = elevenlabs_.base_url.starts_with("ws://") || elevenlabs_.base_url.starts_with("wss://");
+  auto url = std::format("{}{}/v1/speech-to-text/realtime?model_id={}&audio_format={}&commit_strategy={}",
+                         has_scheme ? "" : "wss://", elevenlabs_.base_url, url_encode(setting_string("model", elevenlabs_.model)),
                          audio_format(sample_rate()), elevenlabs_.commit_strategy);
   if (auto lang = setting_string("language", elevenlabs_.language); !lang.empty())
     url += "&language_code=" + url_encode(lang);
@@ -78,19 +87,16 @@ Awaitable<void> ElevenLabsRealtimeSTTService::start(std::shared_ptr<StartFrame> 
   co_await STTService::start(frame);
   co_await ws_->connect();
   last_send_time_ = now_secs();
-  if (!keepalive_task_) keepalive_task_ = create_task(keepalive_handler(), "keepalive");
 }
 
 Awaitable<void> ElevenLabsRealtimeSTTService::stop(std::shared_ptr<EndFrame> frame) {
   co_await STTService::stop(frame);
-  if (keepalive_task_) co_await cancel_task(std::exchange(keepalive_task_, nullptr));
   co_await ws_->disconnect();
   co_await call_event_handler("on_disconnected");
 }
 
 Awaitable<void> ElevenLabsRealtimeSTTService::cancel(std::shared_ptr<CancelFrame> frame) {
   co_await STTService::cancel(frame);
-  if (keepalive_task_) co_await cancel_task(std::exchange(keepalive_task_, nullptr));
   co_await ws_->disconnect();
 }
 
@@ -103,7 +109,8 @@ Awaitable<void> ElevenLabsRealtimeSTTService::send_audio(const std::string& audi
 }
 
 Awaitable<void> ElevenLabsRealtimeSTTService::run_stt(const std::string& audio) {
-  // The connection reconnects itself; audio arriving meanwhile is dropped.
+  if (!ws_->is_connected() && is_usable()) co_await ws_->connect();
+  // While the connection reconnects, audio is dropped.
   if (ws_->is_connected()) co_await send_audio(audio, false);
 }
 
@@ -120,15 +127,6 @@ Awaitable<json::object> ElevenLabsRealtimeSTTService::update_settings(json::obje
     co_await ws_->connect();
   }
   co_return changed;
-}
-
-Awaitable<void> ElevenLabsRealtimeSTTService::keepalive_handler() {
-  // Silence keeps the session open while the user is quiet.
-  while (true) {
-    co_await sleep(Seconds(1.0));
-    if (ws_->is_connected() && now_secs() - last_send_time_ >= KEEPALIVE_SECS)
-      co_await send_audio(std::string(static_cast<size_t>(sample_rate() / 10) * 2, '\0'), false);
-  }
 }
 
 Awaitable<void> ElevenLabsRealtimeSTTService::on_message(WebsocketMessage m) {

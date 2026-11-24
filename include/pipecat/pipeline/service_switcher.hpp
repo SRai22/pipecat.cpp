@@ -33,9 +33,9 @@ class ServiceSwitcherStrategy : public BaseObject {
   virtual Awaitable<FrameProcessor*> handle_error(const ErrorFrame& error);
 
  protected:
-  /// Makes `service` active if it is one of ours, asks it to publish its metadata, and fires
+  /// Makes `service` active if it is one of ours and usable, asks it to publish its metadata, and fires
   /// on_service_switched. A service that is not ours is ignored (the request may be meant for
-  /// another switcher).
+  /// another switcher), and so is one that is no longer usable.
   Awaitable<FrameProcessor*> set_active_if_available(FrameProcessor* service);
 
  private:
@@ -52,6 +52,17 @@ class ServiceSwitcherStrategyManual : public ServiceSwitcherStrategy {
   Awaitable<FrameProcessor*> handle_frame(const FramePtr& frame, FrameDirection direction) override;
 };
 
+/// Switches to the next usable service when the active one becomes unusable (a permanent error, or a
+/// connection that gave up reconnecting). The services are tried in order after the active one,
+/// wrapping around. Also reacts to `ManuallySwitchServiceFrame` like the manual strategy.
+class ServiceSwitcherStrategyFailover : public ServiceSwitcherStrategyManual {
+ public:
+  explicit ServiceSwitcherStrategyFailover(std::vector<FrameProcessorPtr> services)
+      : ServiceSwitcherStrategyManual(std::move(services)) {}
+
+  Awaitable<FrameProcessor*> handle_error(const ErrorFrame& error) override;
+};
+
 /// A parallel pipeline that routes frames to one active service at a time.
 ///
 /// Each service sits between two filters that gate the frames by whether it is the active one.
@@ -65,6 +76,11 @@ class ServiceSwitcherStrategyManual : public ServiceSwitcherStrategy {
 /// settings update applies to the active service alone. The copies handed to inactive services do
 /// not travel on, so the rest of the pipeline sees the update once, on the active branch.
 ///
+/// A non-fatal `ErrorFrame` from an inactive service is dropped. One from the active service goes to the
+/// strategy; if it switched, the error is dropped. If it did not and the service is unusable, the switcher
+/// reports the failure itself, so a worker judges the switcher (usable while any member is) rather than
+/// the member. Any other error travels on.
+///
 /// Only the active service's `ServiceMetadataFrame` leaves the switcher, and a
 /// `ServiceSwitcherRequestMetadataFrame` aimed at the active service is consumed.
 class ServiceSwitcher : public ParallelPipeline {
@@ -73,6 +89,13 @@ class ServiceSwitcher : public ParallelPipeline {
 
   /// `strategy_factory` builds the strategy; the manual one is used when it is empty.
   explicit ServiceSwitcher(std::vector<FrameProcessorPtr> services, StrategyFactory strategy_factory = nullptr);
+
+  ~ServiceSwitcher() override;
+
+  /// True while any member service is usable.
+  bool is_usable() const override;
+  /// A switcher is as usable as its members; this does nothing.
+  Awaitable<void> set_usable(bool is_usable) override;
 
   ServiceSwitcherStrategy& strategy() const { return *strategy_; }
   const std::vector<FrameProcessorPtr>& services() const { return services_; }
@@ -90,6 +113,8 @@ class ServiceSwitcher : public ParallelPipeline {
 
   std::vector<FrameProcessorPtr> services_;
   std::shared_ptr<ServiceSwitcherStrategy> strategy_;
+  bool last_usable_ = true;
+  std::vector<std::pair<FrameProcessor*, uint64_t>> usable_handlers_;
   /// Ids of the settings updates handed to inactive services, consumed again on their way out. A
   /// small ring is enough: an update crosses its service long before the ring wraps.
   std::deque<uint64_t> inactive_service_updates_;

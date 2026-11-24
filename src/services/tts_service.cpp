@@ -56,6 +56,11 @@ Awaitable<void> TTSService::cleanup() {
   if (output_task_) co_await cancel_task(std::exchange(output_task_, nullptr));
 }
 
+Awaitable<void> TTSService::set_usable(bool is_usable) {
+  if (is_usable) consecutive_zero_audio_contexts_ = 0;
+  co_await AIService::set_usable(is_usable);
+}
+
 std::string TTSService::create_context_id() { return std::format("{}-ctx-{}", name(), obj_id()); }
 
 bool TTSService::audio_context_available(const std::string& context_id) const { return contexts_.contains(context_id); }
@@ -139,6 +144,11 @@ Awaitable<void> TTSService::speak_text(const std::string& text, const std::strin
   if (prepared.empty()) co_return;
   auto ctx = ensure_turn_context(append_to_context, interruptible);
   auto context_id = ctx->id;
+  if (!is_usable()) {
+    // The context is still created, so the turn ends in order instead of stalling.
+    logger::warning("{}: not usable, skipping TTS [{}]", name(), prepared);
+    co_return;
+  }
   logger::debug("{}: Generating TTS [{}]", name(), prepared);
   co_await call_event_handler("on_tts_request", context_id, prepared);
   co_await start_tts_usage_metrics(prepared);
@@ -172,7 +182,20 @@ Awaitable<void> TTSService::finish_turn() {
   auto it = contexts_.find(id);
   if (it == contexts_.end() || it->second->flushed) co_return;
   it->second->flushed = true;
-  co_await flush_audio(id);
+  // Nothing was sent for the context of an unusable service, so there is nothing to flush.
+  if (is_usable()) {
+    co_await flush_audio(id);
+  } else {
+    co_await remove_audio_context(id);
+  }
+}
+
+Awaitable<void> TTSService::close_connection_contexts() {
+  for (auto& [id, ctx] : std::map(contexts_)) {
+    ctx->flushed = true;
+    co_await remove_audio_context(id);
+  }
+  if (turn_context_id_) turn_context_id_ = create_context_id();
 }
 
 Awaitable<void> TTSService::handle_interruption() {

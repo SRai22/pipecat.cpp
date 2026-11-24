@@ -80,7 +80,6 @@ class ElevenLabsTTSService : public TTSService {
   boost::json::object current_voice_settings() const;
   Awaitable<void> close_open_contexts();
   Awaitable<void> on_message(WebsocketMessage msg);
-  Awaitable<void> keepalive_handler();
   Awaitable<void> append_aligned_audio(const std::string& context_id, std::string pcm,
                                        const boost::json::object* alignment);
   Awaitable<void> push_word(const std::string& context_id, std::string word);
@@ -96,7 +95,6 @@ class ElevenLabsTTSService : public TTSService {
   std::set<std::string> finish_on_final_;
   /// Per context, the word whose characters have started arriving but not ended yet.
   std::map<std::string, std::string> partial_word_;
-  Task keepalive_task_;
 };
 
 }  // namespace pipecat

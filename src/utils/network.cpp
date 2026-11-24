@@ -359,7 +359,7 @@ class WebsocketClientImpl : public WebsocketClient {
       error = std::current_exception();
     }
     write_lock_.unlock();
-    if (error) std::rethrow_exception(error);
+    if (error) rethrow(error);
   }
 
   Awaitable<void> send_binary(std::string data) override {
@@ -372,28 +372,52 @@ class WebsocketClientImpl : public WebsocketClient {
       error = std::current_exception();
     }
     write_lock_.unlock();
-    if (error) std::rethrow_exception(error);
+    if (error) rethrow(error);
   }
 
   Awaitable<WebsocketMessage> receive() override {
     beast::flat_buffer buffer;
-    co_await ws_.async_read(buffer, asio::use_awaitable);
+    std::exception_ptr error;
+    try {
+      co_await ws_.async_read(buffer, asio::use_awaitable);
+    } catch (...) {
+      error = std::current_exception();
+    }
+    if (error) rethrow(error);
     co_return WebsocketMessage{!ws_.got_text(), beast::buffers_to_string(buffer.data())};
   }
 
   Awaitable<void> close() override {
-    if (!ws_.is_open()) co_return;
+    if (!is_open()) co_return;
     beast::error_code ec;
     co_await write_lock_.lock();
     co_await ws_.async_close(websocket::close_code::normal, asio::redirect_error(asio::use_awaitable, ec));
     write_lock_.unlock();
   }
 
-  bool is_open() const override { return ws_.is_open(); }
+  void abort() override {
+    aborted_ = true;
+    beast::error_code ec;
+    beast::get_lowest_layer(ws_).socket().close(ec);
+  }
+
+  bool is_open() const override { return !aborted_ && ws_.is_open(); }
 
  private:
+  // An abort surfaces as operation_aborted, which callers would read as their own cancellation.
+  [[noreturn]] void rethrow(std::exception_ptr e) {
+    if (aborted_) throw ConnectionError("WebSocket connection aborted");
+    try {
+      std::rethrow_exception(e);
+    } catch (const boost::system::system_error& se) {
+      if (se.code() == websocket::error::closed) throw WebsocketClosed("WebSocket closed by the peer");
+      throw;
+    }
+  }
+
   websocket::stream<Stream> ws_;
   AsyncMutex write_lock_;
+  bool aborted_ = false;
 };
 
 template <typename Ws>

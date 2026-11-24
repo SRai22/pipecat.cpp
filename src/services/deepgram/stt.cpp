@@ -17,14 +17,22 @@ DeepgramSTTService::DeepgramSTTService(DeepgramSTTOptions options)
     : STTService(json::object{{"model", options.model}, {"language", options.language}}, options.stt,
                  "DeepgramSTTService"),
       deepgram_(std::move(options)) {
+  WebsocketConnectionOptions ws_options;
+  // Deepgram closes connections that receive nothing for 10 seconds.
+  ws_options.keepalive_interval = 1.0;
+  ws_options.send_keepalive = [this]() -> Awaitable<void> {
+    if (now_secs() - last_send_time_ < KEEPALIVE_SECS) co_return;
+    last_send_time_ = now_secs();
+    co_await ws_->send_text(R"({"type":"KeepAlive"})");
+  };
   ws_ = std::make_unique<WebsocketConnection>(
       *this, [this]() { return WebsocketClient::connect(build_url(), {{"Authorization", "Token " + deepgram_.api_key}}); },
       [this](WebsocketMessage m) { return on_message(std::move(m)); },
-      [this](std::exception_ptr e) -> Awaitable<void> {
-        co_await push_error("Deepgram connection error: " + exception_message(e), e);
+      [this](std::exception_ptr e, bool permanent) -> Awaitable<void> {
+        co_await push_error("Deepgram connection error: " + exception_message(e), e, false, std::nullopt, permanent);
         co_await call_event_handler("on_connection_error", exception_message(e));
       },
-      [this]() -> Awaitable<void> { co_await call_event_handler("on_connected"); });
+      [this]() -> Awaitable<void> { co_await call_event_handler("on_connected"); }, std::move(ws_options));
 }
 
 DeepgramSTTService::~DeepgramSTTService() = default;
@@ -44,25 +52,29 @@ Awaitable<void> DeepgramSTTService::start(std::shared_ptr<StartFrame> frame) {
   co_await STTService::start(frame);
   co_await ws_->connect();
   last_send_time_ = now_secs();
-  if (!keepalive_task_) keepalive_task_ = create_task(keepalive_handler(), "keepalive");
 }
 
 Awaitable<void> DeepgramSTTService::stop(std::shared_ptr<EndFrame> frame) {
   co_await STTService::stop(frame);
-  if (keepalive_task_) co_await cancel_task(std::exchange(keepalive_task_, nullptr));
-  if (ws_->is_connected()) co_await ws_->send_text(R"({"type":"CloseStream"})");
+  if (ws_->is_connected()) {
+    try {
+      co_await ws_->send_text(R"({"type":"CloseStream"})");
+    } catch (const ConnectionError& e) {
+      logger::warning("{}: could not send CloseStream: {}", name(), e.what());
+    }
+  }
   co_await ws_->disconnect();
   co_await call_event_handler("on_disconnected");
 }
 
 Awaitable<void> DeepgramSTTService::cancel(std::shared_ptr<CancelFrame> frame) {
   co_await STTService::cancel(frame);
-  if (keepalive_task_) co_await cancel_task(std::exchange(keepalive_task_, nullptr));
   co_await ws_->disconnect();
 }
 
 Awaitable<void> DeepgramSTTService::run_stt(const std::string& audio) {
-  if (!ws_->is_connected()) co_return;
+  if (!ws_->is_connected() && is_usable()) co_await ws_->connect();
+  if (!ws_->is_connected()) co_return;  // reconnecting: this audio is dropped
   last_send_time_ = now_secs();
   co_await ws_->send_binary(audio);
 }
@@ -82,17 +94,6 @@ Awaitable<json::object> DeepgramSTTService::update_settings(json::object delta) 
     co_await ws_->connect();
   }
   co_return changed;
-}
-
-Awaitable<void> DeepgramSTTService::keepalive_handler() {
-  // Deepgram closes connections that receive nothing for 10 seconds.
-  while (true) {
-    co_await sleep(Seconds(1.0));
-    if (ws_->is_connected() && now_secs() - last_send_time_ >= KEEPALIVE_SECS) {
-      last_send_time_ = now_secs();
-      co_await ws_->send_text(R"({"type":"KeepAlive"})");
-    }
-  }
 }
 
 Awaitable<void> DeepgramSTTService::on_message(WebsocketMessage m) {

@@ -56,11 +56,15 @@ std::string output_format_from_sample_rate(int sample_rate) {
 ElevenLabsTTSService::ElevenLabsTTSService(ElevenLabsTTSOptions options)
     : TTSService(initial_settings(options), tts_options(options), "ElevenLabsTTSService"),
       eleven_(std::move(options)) {
+  WebsocketConnectionOptions ws_options;
+  ws_options.on_reconnecting = [this]() { return close_connection_contexts(); };
+  ws_options.keepalive_interval = KEEPALIVE_SECS;
+  ws_options.send_keepalive = [this]() { return ws_->send_text(R"({"text":""})"); };
   ws_ = std::make_unique<WebsocketConnection>(
       *this, [this]() { return WebsocketClient::connect(build_url(), {{"xi-api-key", eleven_.api_key}}); },
       [this](WebsocketMessage m) { return on_message(std::move(m)); },
-      [this](std::exception_ptr e) -> Awaitable<void> {
-        co_await push_error("ElevenLabs connection error: " + exception_message(e), e);
+      [this](std::exception_ptr e, bool permanent) -> Awaitable<void> {
+        co_await push_error("ElevenLabs connection error: " + exception_message(e), e, false, std::nullopt, permanent);
         co_await call_event_handler("on_connection_error", exception_message(e));
       },
       [this]() -> Awaitable<void> {
@@ -69,7 +73,8 @@ ElevenLabsTTSService::ElevenLabsTTSService(ElevenLabsTTSOptions options)
         finish_on_final_.clear();
         partial_word_.clear();
         co_await call_event_handler("on_connected");
-      });
+      },
+      std::move(ws_options));
 }
 
 ElevenLabsTTSService::~ElevenLabsTTSService() = default;
@@ -99,20 +104,18 @@ Awaitable<void> ElevenLabsTTSService::start(std::shared_ptr<StartFrame> frame) {
   co_await TTSService::start(frame);
   output_format_from_sample_rate(sample_rate());  // fail now, not at the first connection
   if (eleven_.connect_on_start) co_await ws_->connect();
-  // The keepalive only talks to a connected socket, so it can run for a service that connects later.
-  if (!keepalive_task_) keepalive_task_ = create_task(keepalive_handler(), "keepalive");
 }
 
 Awaitable<void> ElevenLabsTTSService::stop(std::shared_ptr<EndFrame> frame) {
   co_await TTSService::stop(frame);
-  if (keepalive_task_) co_await cancel_task(std::exchange(keepalive_task_, nullptr));
+  co_await close_connection_contexts();
   co_await ws_->disconnect();
   co_await call_event_handler("on_disconnected");
 }
 
 Awaitable<void> ElevenLabsTTSService::cancel(std::shared_ptr<CancelFrame> frame) {
   co_await TTSService::cancel(frame);
-  if (keepalive_task_) co_await cancel_task(std::exchange(keepalive_task_, nullptr));
+  co_await close_connection_contexts();
   co_await ws_->disconnect();
 }
 
@@ -124,6 +127,7 @@ std::shared_ptr<BaseExpressionAdapter> ElevenLabsTTSService::get_expression_adap
 }
 
 Awaitable<void> ElevenLabsTTSService::run_tts(const std::string& text, const std::string& context_id) {
+  if (!ws_->is_connected() && is_usable()) co_await ws_->connect();
   if (!context_init_sent_.contains(context_id)) {
     // A context starts with a single space, carrying its voice settings.
     json::object init{{"text", " "}, {"context_id", context_id}};
@@ -190,6 +194,7 @@ Awaitable<json::object> ElevenLabsTTSService::update_settings(json::object delta
   if (changed_any(changed, {"voice", "model", "language", "apply_text_normalization"})) {
     // Part of the connection URL. A service that is not connected picks the change up when it connects.
     if (ws_->is_connected()) {
+      co_await close_connection_contexts();
       co_await ws_->disconnect();
       co_await ws_->connect();
     }
@@ -197,13 +202,6 @@ Awaitable<json::object> ElevenLabsTTSService::update_settings(json::object delta
     co_await close_open_contexts();
   }
   co_return changed;
-}
-
-Awaitable<void> ElevenLabsTTSService::keepalive_handler() {
-  while (true) {
-    co_await sleep(Seconds(KEEPALIVE_SECS));
-    if (ws_->is_connected()) co_await ws_->send_text(R"({"text":""})");
-  }
 }
 
 Awaitable<void> ElevenLabsTTSService::on_message(WebsocketMessage m) {

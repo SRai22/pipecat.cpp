@@ -86,6 +86,9 @@ class TTSService : public AIService {
   /// Called when an interruption drops a context still producing audio.
   virtual Awaitable<void> on_audio_context_interrupted(const std::string& context_id) { co_return; }
 
+  /// A service that works again starts counting silent contexts afresh.
+  Awaitable<void> set_usable(bool is_usable) override;
+
   std::string create_context_id();
   bool audio_context_available(const std::string& context_id) const;
   /// Queues a frame (audio, text...) in a context, behind what's there.
@@ -101,6 +104,9 @@ class TTSService : public AIService {
                              bool interruptible = true);
   Awaitable<void> finish_turn();
   Awaitable<void> handle_interruption();
+  /// For a service whose connection dropped: every open audio context is closed (audio already
+  /// received still plays), and a turn in progress continues under a new context id.
+  Awaitable<void> close_connection_contexts();
 
   TTSServiceOptions options_;
   int sample_rate_ = 0;

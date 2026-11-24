@@ -45,11 +45,9 @@ class DeepgramSTTService : public STTService {
  private:
   std::string build_url() const;
   Awaitable<void> on_message(WebsocketMessage msg);
-  Awaitable<void> keepalive_handler();
 
   DeepgramSTTOptions deepgram_;
   std::unique_ptr<WebsocketConnection> ws_;
-  Task keepalive_task_;
   double last_send_time_ = 0;
 };
 

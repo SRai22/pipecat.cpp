@@ -45,7 +45,8 @@ Awaitable<void> STTService::process_frame(FramePtr frame, FrameDirection directi
   co_await AIService::process_frame(frame, direction);
 
   if (auto* audio = frame_cast<AudioRawFrame>(frame); audio && is<InputAudioRawFrame>(frame)) {
-    if (!muted_) {
+    // An unusable service sends nothing and is not billed for the audio.
+    if (!muted_ && is_usable()) {
       int rate = send_sample_rate();
       auto pcm = rate > 0 && audio->sample_rate != rate ? send_resampler_.resample(audio->audio, audio->sample_rate, rate)
                                                         : audio->audio;

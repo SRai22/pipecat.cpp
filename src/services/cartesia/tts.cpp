@@ -10,6 +10,8 @@ CartesiaTTSService::CartesiaTTSService(CartesiaTTSOptions options)
     : TTSService(json::object{{"model", options.model}, {"voice", options.voice_id}, {"language", options.language}},
                  options.tts, "CartesiaTTSService"),
       cartesia_(std::move(options)) {
+  WebsocketConnectionOptions ws_options;
+  ws_options.on_reconnecting = [this]() { return close_connection_contexts(); };
   ws_ = std::make_unique<WebsocketConnection>(
       *this,
       [this]() {
@@ -17,11 +19,11 @@ CartesiaTTSService::CartesiaTTSService(CartesiaTTSOptions options)
                                                         {"Cartesia-Version", cartesia_.cartesia_version}});
       },
       [this](WebsocketMessage m) { return on_message(std::move(m)); },
-      [this](std::exception_ptr e) -> Awaitable<void> {
-        co_await push_error("Cartesia connection error: " + exception_message(e), e);
+      [this](std::exception_ptr e, bool permanent) -> Awaitable<void> {
+        co_await push_error("Cartesia connection error: " + exception_message(e), e, false, std::nullopt, permanent);
         co_await call_event_handler("on_connection_error", exception_message(e));
       },
-      [this]() -> Awaitable<void> { co_await call_event_handler("on_connected"); });
+      [this]() -> Awaitable<void> { co_await call_event_handler("on_connected"); }, std::move(ws_options));
 }
 
 CartesiaTTSService::~CartesiaTTSService() = default;
@@ -49,16 +51,19 @@ Awaitable<void> CartesiaTTSService::start(std::shared_ptr<StartFrame> frame) {
 
 Awaitable<void> CartesiaTTSService::stop(std::shared_ptr<EndFrame> frame) {
   co_await TTSService::stop(frame);
+  co_await close_connection_contexts();
   co_await ws_->disconnect();
   co_await call_event_handler("on_disconnected");
 }
 
 Awaitable<void> CartesiaTTSService::cancel(std::shared_ptr<CancelFrame> frame) {
   co_await TTSService::cancel(frame);
+  co_await close_connection_contexts();
   co_await ws_->disconnect();
 }
 
 Awaitable<void> CartesiaTTSService::run_tts(const std::string& text, const std::string& context_id) {
+  if (!ws_->is_connected() && is_usable()) co_await ws_->connect();
   // A trailing space lets Cartesia join sentences of one context naturally.
   co_await ws_->send_text(json::serialize(build_msg(text + " ", true, context_id)));
 }
