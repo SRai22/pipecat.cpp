@@ -102,6 +102,8 @@ Awaitable<void> OpenAILLMService::process_context(LLMContextPtr context) {
             if (!delta || !delta->is_object()) continue;
             auto& d = delta->as_object();
             if (auto* tcs = d.if_contains("tool_calls"); tcs && tcs->is_array() && !tcs->as_array().empty()) {
+              // A turn that only calls tools produces no answer text, so the call ends TTFAT.
+              if (reports_ttfat()) co_await stop_ttfat_metrics();
               for (auto& tcv : tcs->as_array()) {
                 auto& tc = tcv.as_object();
                 auto index = static_cast<size_t>(int_at(tc, "index").value_or(0));

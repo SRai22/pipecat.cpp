@@ -343,7 +343,18 @@ Awaitable<void> LLMService::handle_user_turn_response_cancel() {
   co_await stop_all_metrics();
 }
 
+bool LLMService::reports_ttfat() {
+  if (!reports_ttfat_) {
+    auto metadata = std::dynamic_pointer_cast<LLMServiceMetadataFrame>(service_metadata_frame());
+    reports_ttfat_ = !(metadata && metadata->is_realtime_service);
+  }
+  return *reports_ttfat_;
+}
+
 Awaitable<void> LLMService::push_llm_text(const std::string& text) {
+  // Measured before any extension filters the text, which can hold it back or drop it: neither says anything
+  // about how fast the model answered.
+  if (reports_ttfat()) co_await stop_ttfat_metrics();
   co_await push_frame(std::make_shared<LLMTextFrame>(text));
 }
 

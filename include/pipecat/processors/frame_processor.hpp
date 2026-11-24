@@ -105,6 +105,8 @@ class FrameProcessor : public BaseObject, public std::enable_shared_from_this<Fr
   Awaitable<void> start_ttfb_metrics(std::optional<double> start_time = std::nullopt);
   Awaitable<void> cancel_ttfb_metrics();
   Awaitable<void> stop_ttfb_metrics(std::optional<double> end_time = std::nullopt);
+  /// Time to first answer token: pushes the measurement once, from the first call after TTFB stopped.
+  Awaitable<void> stop_ttfat_metrics(std::optional<double> end_time = std::nullopt);
   Awaitable<void> process_ttfa_metrics(const AudioRawFrame& frame);
   Awaitable<void> start_processing_metrics(std::optional<double> start_time = std::nullopt);
   Awaitable<void> stop_processing_metrics(std::optional<double> end_time = std::nullopt);

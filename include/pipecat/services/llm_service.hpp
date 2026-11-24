@@ -163,7 +163,10 @@ class LLMService : public AIService {
   virtual Awaitable<void> process_context(LLMContextPtr context) = 0;
   bool is_own_settings_frame(const FramePtr& frame) const override { return is<LLMUpdateSettingsFrame>(frame); }
 
-  /// Pushes response text as an LLMTextFrame.
+  /// Whether this service reports time to first answer token: speech-to-speech services answer in audio, which
+  /// has no answer token to measure to.
+  bool reports_ttfat();
+  /// Pushes response text as an LLMTextFrame, first recording the time to its first token.
   Awaitable<void> push_llm_text(const std::string& text);
   /// `system_override` replaces the service's system instruction when set.
   /// Also brings the extensions' built-in tools up to date, and offers them with the context's tools.
@@ -173,6 +176,7 @@ class LLMService : public AIService {
   LLMServiceOptions options_;
 
  private:
+  std::optional<bool> reports_ttfat_;
   struct RegistryItem {
     std::string function_name;
     FunctionCallHandler handler;

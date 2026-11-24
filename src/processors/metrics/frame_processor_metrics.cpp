@@ -66,6 +66,9 @@ std::optional<double> FrameProcessorMetrics::ttfb() const {
 }
 
 void FrameProcessorMetrics::start_ttfb_metrics(std::optional<double> start_time, bool report_only_initial_ttfb) {
+  // A response interrupted before its first answer token leaves TTFAT armed; this request measures its own.
+  ttfat_active_ = false;
+  start_ttfat_time_ = 0;
   if (should_report_ttfb_) {
     start_ttfb_time_ = start_time.value_or(unix_time());
     last_ttfb_time_ = 0;
@@ -88,7 +91,21 @@ std::shared_ptr<MetricsFrame> FrameProcessorMetrics::stop_ttfb_metrics(std::opti
   d->value = last_ttfb_time_;
   ttfa_active_ = true;
   ttfa_buffer_.clear();
+  ttfat_active_ = true;
+  start_ttfat_time_ = start_ttfb_time_;
   start_ttfb_time_ = 0;
+  return std::make_shared<MetricsFrame>(std::vector<MetricsDataPtr>{d});
+}
+
+std::shared_ptr<MetricsFrame> FrameProcessorMetrics::stop_ttfat_metrics(std::optional<double> end_time) {
+  if (!ttfat_active_ || start_ttfat_time_ == 0) return nullptr;
+  auto d = make_data<TTFATMetricsData>();
+  d->ttfat = end_time.value_or(unix_time()) - start_ttfat_time_;
+  d->ttfb = last_ttfb_time_;
+  d->thinking_time = d->ttfat - last_ttfb_time_;
+  logger::debug("{} TTFAT: {:.3f}s ({:.3f}s thinking)", processor_, d->ttfat, d->thinking_time);
+  ttfat_active_ = false;
+  start_ttfat_time_ = 0;
   return std::make_shared<MetricsFrame>(std::vector<MetricsDataPtr>{d});
 }
 

@@ -220,6 +220,9 @@ Awaitable<void> AnthropicLLMService::process_context(LLMContextPtr context) {
             } else if (type == "content_block_start") {
               co_await stop_ttfb_metrics();
               blocks[e.at("index").as_int64()].start = e.at("content_block").as_object();
+              // A turn that only calls tools produces no answer text, so the call ends TTFAT.
+              if (str_at(blocks[e.at("index").as_int64()].start, "type") == "tool_use" && reports_ttfat())
+                co_await stop_ttfat_metrics();
             } else if (type == "content_block_delta") {
               auto& b = blocks[e.at("index").as_int64()];
               auto& d = e.at("delta").as_object();

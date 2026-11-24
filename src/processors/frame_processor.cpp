@@ -105,6 +105,11 @@ Awaitable<void> FrameProcessor::stop_ttfb_metrics(std::optional<double> end_time
     if (auto f = metrics_->stop_ttfb_metrics(end_time)) co_await push_frame(f);
 }
 
+Awaitable<void> FrameProcessor::stop_ttfat_metrics(std::optional<double> end_time) {
+  if (can_generate_metrics() && metrics_enabled())
+    if (auto f = metrics_->stop_ttfat_metrics(end_time)) co_await push_frame(f);
+}
+
 Awaitable<void> FrameProcessor::process_ttfa_metrics(const AudioRawFrame& frame) {
   if (can_generate_metrics() && metrics_enabled())
     if (auto f = metrics_->process_ttfa_metrics(frame.audio, frame.sample_rate, frame.num_channels))

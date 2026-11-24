@@ -26,6 +26,9 @@ class FrameProcessorMetrics {
   void start_ttfb_metrics(std::optional<double> start_time, bool report_only_initial_ttfb);
   void cancel_ttfb_metrics() { start_ttfb_time_ = 0; }
   std::shared_ptr<MetricsFrame> stop_ttfb_metrics(std::optional<double> end_time = std::nullopt);
+  /// Ends time to first answer token, which runs from the request start that `stop_ttfb_metrics` clears. Only
+  /// the first call per measurement takes effect, so every branch that produces an answer can call it.
+  std::shared_ptr<MetricsFrame> stop_ttfat_metrics(std::optional<double> end_time = std::nullopt);
   std::shared_ptr<MetricsFrame> process_ttfa_metrics(const std::string& audio, int sample_rate, int num_channels);
   void start_processing_metrics(std::optional<double> start_time = std::nullopt);
   std::shared_ptr<MetricsFrame> stop_processing_metrics(std::optional<double> end_time = std::nullopt);
@@ -53,6 +56,8 @@ class FrameProcessorMetrics {
   bool should_report_ttfb_ = true;
   bool ttfa_active_ = false;
   std::string ttfa_buffer_;
+  bool ttfat_active_ = false;
+  double start_ttfat_time_ = 0;
 };
 
 /// Index of the first sample of sustained speech in 16-bit PCM, or nullopt.

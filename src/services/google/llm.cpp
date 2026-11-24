@@ -276,6 +276,8 @@ Awaitable<void> GeminiLLMService::process_context(LLMContextPtr context) {
                   for (auto& pv : parts->as_array()) {
                     auto& part = pv.as_object();
                     if (auto* fc = part.if_contains("functionCall"); fc && fc->is_object()) {
+                      // A turn that only calls tools produces no answer text, so the call ends TTFAT.
+                      if (reports_ttfat()) co_await stop_ttfat_metrics();
                       auto id = str_at(fc->as_object(), "id");
                       if (id.empty()) id = new_call_id();
                       auto* args = fc->as_object().if_contains("args");
