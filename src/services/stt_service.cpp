@@ -32,6 +32,15 @@ void STTService::confirm_finalize() {
   }
 }
 
+Awaitable<void> STTService::push_transcription_finalized() {
+  if (!finalize_pending_) co_return;
+  finalize_pending_ = false;
+  auto f = std::make_shared<TranscriptionFinalizedFrame>();
+  f->user_id = options_.user_id;
+  f->timestamp = time_now_iso8601();
+  co_await push_frame(f);
+}
+
 Awaitable<void> STTService::process_frame(FramePtr frame, FrameDirection direction) {
   co_await AIService::process_frame(frame, direction);
 

@@ -45,7 +45,7 @@ struct TurnRun {
   bool inferred = false;
 };
 
-TurnRun run_turn(EndOfTurnState verdict, double wait_secs) {
+TurnRun run_turn(EndOfTurnState verdict, double wait_secs, bool finalized_frame = false) {
   TurnRun run;
   run.analyzer = std::make_shared<MockTurnAnalyzer>(verdict);
   run.context = std::make_shared<LLMContext>();
@@ -56,10 +56,13 @@ TurnRun run_turn(EndOfTurnState verdict, double wait_secs) {
   // The aggregator also flushes at the end of the session, so only the event tells a real decision.
   user->add_event_handler("on_user_turn_inference_triggered", [&run]() { run.inferred = true; });
   auto t = std::make_shared<TranscriptionFrame>("Hello world", "user", time_now_iso8601());
-  t->finalized = true;
-  run.result = run_sync(run_test(user, {.frames_to_send = {std::make_shared<VADUserStartedSpeakingFrame>(0.2), t,
-                                                          std::make_shared<VADUserStoppedSpeakingFrame>(0.2),
-                                                          std::make_shared<SleepFrame>(wait_secs)}}));
+  // The confirmation arrives on the transcript, or as a frame of its own after it.
+  t->finalized = !finalized_frame;
+  std::vector<FramePtr> frames{std::make_shared<VADUserStartedSpeakingFrame>(0.2), t};
+  if (finalized_frame) frames.push_back(std::make_shared<TranscriptionFinalizedFrame>());
+  frames.push_back(std::make_shared<VADUserStoppedSpeakingFrame>(0.2));
+  frames.push_back(std::make_shared<SleepFrame>(wait_secs));
+  run.result = run_sync(run_test(user, {.frames_to_send = std::move(frames)}));
   return run;
 }
 
@@ -74,6 +77,12 @@ BOOST_AUTO_TEST_CASE(complete_verdict_ends_turn_without_speech_timeout) {
   BOOST_TEST(run.analyzer->analyses == 1);
   BOOST_REQUIRE_EQUAL(run.context->messages().size(), 1u);
   BOOST_TEST(run.context->messages()[0].as_object().at("content").as_string() == "Hello world");
+}
+
+BOOST_AUTO_TEST_CASE(finalized_frame_confirms_the_transcript) {
+  auto run = run_turn(EndOfTurnState::Complete, 0.3, true);
+  BOOST_TEST(run.inferred);
+  BOOST_REQUIRE_EQUAL(run.context->messages().size(), 1u);
 }
 
 BOOST_AUTO_TEST_CASE(incomplete_verdict_holds_the_turn_open) {
@@ -449,6 +458,58 @@ BOOST_AUTO_TEST_CASE(idle_prompt_answers_an_idle_empty_turn) {
 BOOST_AUTO_TEST_CASE(only_the_configured_number_of_empty_turns_in_a_row_is_answered) {
   auto run = run_empty_turns(3);
   BOOST_TEST(run.developer_messages() == 1);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE(user_idle)
+
+namespace {
+// Runs the user aggregator with both timers at 0.1 s over `frames` and counts the idle and waiting reports.
+std::pair<int, int> idle_reports(std::vector<FramePtr> frames) {
+  LLMUserAggregatorParams params;
+  params.user_idle_timeout = 0.1;
+  params.user_waiting_timeout = 0.1;
+  auto user = std::make_shared<LLMUserAggregator>(std::make_shared<LLMContext>(), params);
+  frames.push_back(std::make_shared<SleepFrame>(0.4));
+  auto result = run_sync(run_test(user, {.frames_to_send = std::move(frames)}));
+  int idle = 0, waiting = 0;
+  for (auto& f : result.down) {
+    idle += is<UserTurnIdleFrame>(f);
+    waiting += is<UserWaitingFrame>(f);
+  }
+  return {idle, waiting};
+}
+
+FramePtr background_work(bool started, const std::string& id) {
+  if (started) {
+    auto f = std::make_shared<BackgroundWorkStartedFrame>();
+    f->work_id = id;
+    return f;
+  }
+  auto f = std::make_shared<BackgroundWorkFinishedFrame>();
+  f->work_id = id;
+  return f;
+}
+}  // namespace
+
+BOOST_AUTO_TEST_CASE(quiet_user_is_idle) {
+  auto [idle, waiting] = idle_reports({std::make_shared<BotStoppedSpeakingFrame>()});
+  BOOST_TEST(idle == 1);
+  BOOST_TEST(waiting == 0);
+}
+
+BOOST_AUTO_TEST_CASE(user_is_waiting_while_background_work_runs) {
+  auto [idle, waiting] = idle_reports({std::make_shared<BotStoppedSpeakingFrame>(), background_work(true, "a")});
+  BOOST_TEST(idle == 0);
+  BOOST_TEST(waiting == 1);
+}
+
+BOOST_AUTO_TEST_CASE(finished_background_work_hands_over_to_idle) {
+  auto [idle, waiting] = idle_reports(
+      {std::make_shared<BotStoppedSpeakingFrame>(), background_work(true, "a"), background_work(false, "a")});
+  BOOST_TEST(idle == 1);
+  BOOST_TEST(waiting == 0);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

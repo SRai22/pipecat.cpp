@@ -144,6 +144,29 @@ BOOST_AUTO_TEST_CASE(flush_pipeline_waits_for_frames) {
   }());
 }
 
+BOOST_AUTO_TEST_CASE(flush_pipeline_reports_the_flush_and_takes_a_probe) {
+  run_sync([]() -> Awaitable<void> {
+    auto pipeline = std::make_shared<Pipeline>(std::vector<FrameProcessorPtr>{std::make_shared<SlowProcessor>()});
+    auto worker = std::make_shared<PipelineWorker>(pipeline, PipelineWorkerOptions{.idle_timeout_secs = std::nullopt});
+    WorkerRunner runner(co_await asio::this_coro::executor, {.handle_sigint = false});
+    co_await runner.add_worker(worker);
+    uint64_t reported = 0;
+    worker->add_event_handler("on_pipeline_flushed", [&](std::shared_ptr<PipelineFlushFrame> f) -> Awaitable<void> {
+      reported = f->flush_id;
+      co_return;
+    });
+    auto probe = std::make_shared<PipelineFlushFrame>();
+    bool drained = false;
+    worker->add_event_handler("on_pipeline_started", [&](FramePtr) -> Awaitable<void> {
+      drained = co_await worker->flush_pipeline(5.0, probe);
+      co_await worker->stop_when_done();
+    });
+    co_await runner.run();
+    BOOST_TEST(drained);
+    BOOST_TEST(reported == probe->flush_id);
+  }());
+}
+
 BOOST_AUTO_TEST_CASE(jobs_between_workers) {
   run_sync([]() -> Awaitable<void> {
     WorkerRunner runner(co_await asio::this_coro::executor, {.handle_sigint = false});

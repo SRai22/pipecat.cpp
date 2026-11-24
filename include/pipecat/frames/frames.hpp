@@ -322,6 +322,15 @@ struct TranscriptionFrame : TextFrame {
   bool finalized = false;
 };
 
+/// Confirms that the transcription of an utterance is complete, when the confirmation arrives with no
+/// text to carry it. It means what `finalized` means on a `TranscriptionFrame`, for the transcripts pushed
+/// before it.
+struct TranscriptionFinalizedFrame : DataFrame {
+  PIPECAT_FRAME(TranscriptionFinalizedFrame)
+  std::string user_id;
+  std::string timestamp;
+};
+
 struct InterimTranscriptionFrame : TextFrame {
   PIPECAT_FRAME(InterimTranscriptionFrame)
   InterimTranscriptionFrame() = default;
@@ -814,6 +823,36 @@ struct UserIdleTimeoutUpdateFrame : SystemFrame {
   PIPECAT_FRAME(UserIdleTimeoutUpdateFrame)
   explicit UserIdleTimeoutUpdateFrame(double timeout = 0) : timeout(timeout) {}
   double timeout;
+};
+
+struct UserWaitingTimeoutUpdateFrame : SystemFrame {
+  PIPECAT_FRAME(UserWaitingTimeoutUpdateFrame)
+  explicit UserWaitingTimeoutUpdateFrame(double timeout = 0) : timeout(timeout) {}
+  double timeout;
+};
+
+/// Work the bot runs without blocking the conversation (e.g. an async function call). Broadcast by whoever
+/// starts it, with a `BackgroundWorkFinishedFrame` carrying the same `work_id` once it is over.
+struct BackgroundWorkStartedFrame : SystemFrame {
+  PIPECAT_FRAME(BackgroundWorkStartedFrame)
+  std::string work_id;
+};
+
+struct BackgroundWorkFinishedFrame : SystemFrame {
+  PIPECAT_FRAME(BackgroundWorkFinishedFrame)
+  std::string work_id;
+};
+
+/// The user has been idle, with no background work in progress, for the idle timeout.
+struct UserTurnIdleFrame : SystemFrame {
+  PIPECAT_FRAME(UserTurnIdleFrame)
+  double quiet_secs = 0;
+};
+
+/// The user has waited quietly on background work for the waiting timeout.
+struct UserWaitingFrame : SystemFrame {
+  PIPECAT_FRAME(UserWaitingFrame)
+  double quiet_secs = 0;
 };
 
 //

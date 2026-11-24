@@ -1,6 +1,7 @@
 // The user and assistant context aggregators.
 #pragma once
 
+#include <set>
 #include <map>
 #include <memory>
 #include <optional>
@@ -8,6 +9,7 @@
 #include <vector>
 
 #include "pipecat/audio/vad/vad_analyzer.hpp"
+#include "pipecat/turns/user_idle_controller.hpp"
 #include "pipecat/processors/aggregators/llm_context.hpp"
 #include "pipecat/processors/aggregators/llm_context_summarizer.hpp"
 #include "pipecat/processors/frame_processor.hpp"
@@ -98,6 +100,8 @@ struct LLMUserAggregatorParams {
   double user_turn_stop_timeout = 5.0;
   /// Fires on_user_turn_idle after this many seconds waiting for the user (0 disables).
   double user_idle_timeout = 0;
+  /// Fires on_user_waiting after this many seconds of quiet while background work is in progress (0 disables).
+  double user_waiting_timeout = 0;
   /// Runs VAD on the input audio when set.
   std::shared_ptr<VADAnalyzer> vad_analyzer;
   /// Forces a speech stop when no audio arrives for this long while speaking (0 disables).
@@ -113,7 +117,7 @@ struct LLMUserAggregatorParams {
 /// Events:
 /// - on_user_turn_started(), on_user_turn_inference_triggered() (also for a speculative inference)
 /// - on_user_turn_stopped(UserTurnStoppedMessage), on_user_turn_stop_timeout()
-/// - on_user_turn_message_added(UserTurnMessageAddedMessage), on_user_turn_idle()
+/// - on_user_turn_message_added(UserTurnMessageAddedMessage), on_user_turn_idle(), on_user_waiting()
 /// - on_user_mute_started(), on_user_mute_stopped()
 class LLMUserAggregator : public LLMContextAggregator, public UserTurnControllerListener {
  public:
@@ -153,7 +157,6 @@ class LLMUserAggregator : public LLMContextAggregator, public UserTurnController
   Awaitable<bool> maybe_recover_empty_user_turn(bool interrupted_bot, bool turn_inference = false);
   Awaitable<void> handle_audio(const AudioRawFrame& audio);
   Awaitable<void> audio_idle_handler();
-  Awaitable<void> user_idle_handler();
   Awaitable<void> start_controllers();
   Awaitable<void> stop_controllers();
 
@@ -167,7 +170,6 @@ class LLMUserAggregator : public LLMContextAggregator, public UserTurnController
   bool user_turn_interrupted_bot_ = false;
   bool user_turn_answer_voided_ = false;
   int consecutive_empty_recoveries_ = 0;
-  int function_calls_in_progress_ = 0;
 
   // VAD
   VADState vad_state_ = VADState::Quiet;
@@ -175,10 +177,7 @@ class LLMUserAggregator : public LLMContextAggregator, public UserTurnController
   double speech_activity_time_ = 0;
   Task audio_idle_task_;
 
-  // User idle
-  bool waiting_for_user_ = false;
-  Event user_activity_event_;
-  Task user_idle_task_;
+  std::unique_ptr<UserIdleController> idle_controller_;
 };
 
 struct LLMAssistantAggregatorParams {
@@ -225,6 +224,7 @@ class LLMAssistantAggregator : public LLMContextAggregator {
 
   std::unique_ptr<LLMContextSummarizer> summarizer_;
   std::string assistant_turn_start_timestamp_;
+  bool assistant_turn_interrupted_ = false;
   // nullptr until FunctionCallInProgressFrame arrives for a started call.
   std::map<std::string, std::shared_ptr<FunctionCallInProgressFrame>> function_calls_in_progress_;
   // Images that answered a function call's image request, held until its result arrives.

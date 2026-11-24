@@ -88,6 +88,9 @@ class STTService : public AIService {
 
   void request_finalize() { finalize_requested_ = true; }
   void confirm_finalize();
+  /// Pushes a confirmed finalization that has no transcript to carry it: call it after `confirm_finalize()`
+  /// when no text is left. Does nothing unless a confirmed finalization is waiting for a transcript.
+  Awaitable<void> push_transcription_finalized();
 
   /// Pushes a final transcription.
   Awaitable<void> push_transcription(const std::string& text, std::optional<std::string> language = std::nullopt,

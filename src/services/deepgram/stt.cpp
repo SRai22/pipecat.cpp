@@ -126,6 +126,7 @@ Awaitable<void> DeepgramSTTService::on_message(WebsocketMessage m) {
     } else if (from_finalize) {
       // The transcript already came with an earlier is_final.
       co_await stop_ttfb_metrics();
+      co_await push_transcription_finalized();
     }
   } else if (!transcript.empty()) {
     co_await push_interim_transcription(transcript, language, v);

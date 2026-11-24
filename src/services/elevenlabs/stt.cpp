@@ -152,6 +152,7 @@ Awaitable<void> ElevenLabsRealtimeSTTService::on_message(WebsocketMessage m) {
       co_await push_transcription(text, language_of(msg), v);
     } else {
       co_await stop_ttfb_metrics();
+      co_await push_transcription_finalized();
     }
   } else if (is_error_type(type)) {
     auto* e = msg.if_contains("error");

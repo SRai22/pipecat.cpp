@@ -135,14 +135,7 @@ Awaitable<void> SpeechTimeoutUserTurnStopStrategy::process_frame(FramePtr frame)
     }
   } else if (auto* t = frame_cast<TranscriptionFrame>(frame)) {
     text_ += t->text;
-    if (t->finalized) {
-      transcript_finalized_ = true;
-      // STT says nothing more is coming: no need for the safety net.
-      if (!stt_wait_done_) {
-        stt_wait_done_ = true;
-        if (stt_timeout_task_) co_await cancel_task(std::exchange(stt_timeout_task_, nullptr));
-      }
-    }
+    if (t->finalized) co_await handle_transcription_finalized();
     if (user_speech_wait_done_ && stt_wait_done_) {
       co_await maybe_report_user_turn_stopped();
       co_return;
@@ -152,9 +145,22 @@ Awaitable<void> SpeechTimeoutUserTurnStopStrategy::process_frame(FramePtr frame)
       stt_wait_done_ = true;
       co_await restart_user_speech_timer();
     }
+  } else if (is<TranscriptionFinalizedFrame>(frame)) {
+    co_await handle_transcription_finalized();
+    // If the other wait is already done too, the turn was waiting on this.
+    co_await maybe_report_user_turn_stopped();
   } else if (is<InterimTranscriptionFrame>(frame)) {
     // More transcription is on the way, so an earlier final no longer covers it all.
     transcript_finalized_ = false;
+  }
+}
+
+Awaitable<void> SpeechTimeoutUserTurnStopStrategy::handle_transcription_finalized() {
+  transcript_finalized_ = true;
+  // STT says nothing more is coming: no need for the safety net.
+  if (!stt_wait_done_) {
+    stt_wait_done_ = true;
+    if (stt_timeout_task_) co_await cancel_task(std::exchange(stt_timeout_task_, nullptr));
   }
 }
 
@@ -242,6 +248,9 @@ Awaitable<void> TurnAnalyzerUserTurnStopStrategy::process_frame(FramePtr frame) 
     co_await handle_input_audio(*audio);
   } else if (auto* t = frame_cast<TranscriptionFrame>(frame)) {
     co_await handle_transcription(*t);
+  } else if (is<TranscriptionFinalizedFrame>(frame)) {
+    transcript_finalized_ = true;
+    co_await maybe_report_user_turn_stopped();
   } else if (is<InterimTranscriptionFrame>(frame)) {
     // More transcription is on the way, so an earlier final no longer covers it all.
     transcript_finalized_ = false;

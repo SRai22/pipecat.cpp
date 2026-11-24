@@ -66,6 +66,7 @@ PipelineWorker::PipelineWorker(FrameProcessorPtr pipeline, PipelineWorkerOptions
   register_event_handler("on_frame_reached_downstream");
   register_event_handler("on_heartbeat_timeout");
   register_event_handler("on_idle_timeout");
+  register_event_handler("on_pipeline_flushed");
   register_event_handler("on_pipeline_started");
   register_event_handler("on_pipeline_finished");
   register_event_handler("on_pipeline_timeout");
@@ -165,9 +166,9 @@ Awaitable<void> PipelineWorker::queue_frames(std::vector<FramePtr> frames, Frame
   for (auto& f : frames) co_await queue_frame(f, direction);
 }
 
-Awaitable<bool> PipelineWorker::flush_pipeline(double timeout) {
+Awaitable<bool> PipelineWorker::flush_pipeline(double timeout, std::shared_ptr<PipelineFlushFrame> probe) {
   auto event = std::make_shared<Event>();
-  auto probe = std::make_shared<PipelineFlushFrame>();
+  if (!probe) probe = std::make_shared<PipelineFlushFrame>();
   probe->event = event;
   probe->origin = name();
   logger::debug("{}: pushing flush probe downstream", name());
@@ -482,6 +483,7 @@ Awaitable<void> PipelineWorker::advance_flush_probe(std::shared_ptr<PipelineFlus
     co_await sink_->push_frame(next, FrameDirection::Upstream);
   } else {
     foreign_probes_.erase(frame->flush_id);
+    co_await call_event_handler("on_pipeline_flushed", frame);
     if (frame->event) frame->event->set();
   }
 }

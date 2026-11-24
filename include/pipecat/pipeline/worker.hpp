@@ -80,6 +80,7 @@ struct PipelineWorkerOptions {
 /// - on_pipeline_timeout(FramePtr), on_setup_timeout()
 /// - on_frame_reached_upstream(FramePtr), on_frame_reached_downstream(FramePtr)
 /// - on_heartbeat_timeout(), on_idle_timeout()
+/// - on_pipeline_flushed(worker, PipelineFlushFrame): a flush finished its trip through the pipeline
 class PipelineWorker : public BaseWorker {
  public:
   explicit PipelineWorker(FrameProcessorPtr pipeline, PipelineWorkerOptions options = {});
@@ -117,8 +118,9 @@ class PipelineWorker : public BaseWorker {
   Awaitable<void> queue_frames(std::vector<FramePtr> frames, FrameDirection direction = FrameDirection::Downstream);
 
   /// Waits until every frame queued before the call has been processed.
-  /// Returns false if the pipeline made no progress for `timeout` seconds.
-  Awaitable<bool> flush_pipeline(double timeout = 5.0);
+  /// Returns false if the pipeline made no progress for `timeout` seconds. Pass `probe` to know its
+  /// `flush_id` (to match it in `on_pipeline_flushed`); its `event` and `origin` are set here.
+  Awaitable<bool> flush_pipeline(double timeout = 5.0, std::shared_ptr<PipelineFlushFrame> probe = nullptr);
 
   Awaitable<void> on_bus_message(BusMessagePtr message) override;
 

@@ -290,6 +290,14 @@ Awaitable<void> LLMService::run_function_call(std::shared_ptr<RunnerItem> runner
     f->group_id = runner->group_id;
     return f;
   });
+  // An async call is background work: the pipeline is told when it starts and when it settles.
+  if (!runner->item.cancel_on_interruption) {
+    co_await broadcast_frame([&]() -> FramePtr {
+      auto f = std::make_shared<BackgroundWorkStartedFrame>();
+      f->work_id = call.tool_call_id;
+      return f;
+    });
+  }
 
   // Shared with the result callback, which a handler may keep and call later.
   struct CallState {
@@ -332,6 +340,13 @@ Awaitable<void> LLMService::run_function_call(std::shared_ptr<RunnerItem> runner
       f->error = state->call_error;
       return f;
     });
+    if (is_final && !runner->item.cancel_on_interruption) {
+      co_await broadcast_frame([&]() -> FramePtr {
+        auto f = std::make_shared<BackgroundWorkFinishedFrame>();
+        f->work_id = runner->call.tool_call_id;
+        return f;
+      });
+    }
   };
 
   if (timeout_secs) {
@@ -377,6 +392,13 @@ Awaitable<void> LLMService::broadcast_function_call_cancelled(const RunnerItem& 
     f->run_llm = run_llm;
     return f;
   });
+  if (!runner.item.cancel_on_interruption) {
+    co_await broadcast_frame([&]() -> FramePtr {
+      auto f = std::make_shared<BackgroundWorkFinishedFrame>();
+      f->work_id = runner.call.tool_call_id;
+      return f;
+    });
+  }
 }
 
 Awaitable<std::vector<FunctionCallFromLLM>> LLMService::cancel_function_call_tasks(

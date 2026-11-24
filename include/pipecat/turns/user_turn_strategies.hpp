@@ -184,6 +184,7 @@ class SpeechTimeoutUserTurnStopStrategy : public BaseUserTurnStopStrategy {
   Awaitable<void> restart_user_speech_timer();
   Awaitable<void> user_speech_timeout_handler(double timeout);
   Awaitable<void> stt_timeout_handler(double timeout);
+  Awaitable<void> handle_transcription_finalized();
   Awaitable<void> maybe_report_user_turn_stopped();
   Awaitable<void> cancel_all_tasks();
 
