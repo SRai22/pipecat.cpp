@@ -85,9 +85,11 @@ struct Rig {
   std::deque<std::function<std::unique_ptr<WebsocketClient>()>> steps;
   std::vector<double> connect_times;
   double connect_delay_after_first = 0;
+  double connect_delay_before_connect = 0;  ///< every connect, the first included
   int reconnecting_hook_calls = 0;
   int keepalive_calls = 0;
   bool keepalive_throws = false;
+  bool handler_throws = false;
   std::vector<std::string> received;
   std::unique_ptr<WebsocketConnection> conn;
 
@@ -126,6 +128,7 @@ struct Rig {
         probe,
         [this]() -> Awaitable<std::unique_ptr<WebsocketClient>> {
           connect_times.push_back(now_secs());
+          if (connect_delay_before_connect > 0) co_await sleep(Seconds(connect_delay_before_connect));
           if (connect_delay_after_first > 0 && connect_times.size() > 1)
             co_await sleep(Seconds(connect_delay_after_first));
           if (steps.empty()) throw ConnectionError("no scripted client left");
@@ -134,6 +137,7 @@ struct Rig {
           co_return step();
         },
         [this](WebsocketMessage m) -> Awaitable<void> {
+          if (handler_throws) throw std::runtime_error("bad message");
           received.push_back(std::move(m.data));
           co_return;
         },
@@ -385,6 +389,62 @@ BOOST_AUTO_TEST_CASE(messages_reach_the_handler_and_reset_the_attempt_count) {
     client->inbox.push_back({false, "one"});
     BOOST_TEST(co_await wait_until([&] { return rig.received.size() == 1; }));
     BOOST_TEST(rig.received[0] == "one");
+    co_await rig.conn->disconnect();
+  }());
+}
+
+BOOST_AUTO_TEST_CASE(a_failing_message_handler_is_reported_and_does_not_reconnect) {
+  run_sync([]() -> Awaitable<void> {
+    Rig rig(co_await asio::this_coro::executor);
+    co_await rig.make();
+    auto client = rig.add_client();
+    co_await rig.conn->connect();
+    rig.handler_throws = true;
+    client->inbox.push_back({false, "bad"});
+    BOOST_TEST(co_await wait_until([&] { return rig.probe.errors.size() == 1; }));
+    BOOST_TEST(!rig.probe.errors[0].permanent());
+    rig.handler_throws = false;
+    client->inbox.push_back({false, "good"});
+    BOOST_TEST(co_await wait_until([&] { return rig.received.size() == 1; }));
+    BOOST_TEST(rig.connect_calls() == 1);
+    BOOST_TEST(rig.conn->is_connected());
+    co_await rig.conn->disconnect();
+  }());
+}
+
+BOOST_AUTO_TEST_CASE(a_connect_while_the_receive_loop_wakes_to_a_dead_client_keeps_the_new_client) {
+  run_sync([]() -> Awaitable<void> {
+    Rig rig(co_await asio::this_coro::executor);
+    co_await rig.make();
+    auto first = rig.add_client();
+    auto second = rig.add_client();
+    co_await rig.conn->connect();
+    first->open = false;  // dead, but the receive loop has not noticed yet
+    co_await rig.conn->connect();
+    BOOST_TEST(rig.connect_calls() == 2);
+    first->drop = std::make_exception_ptr(ConnectionError("dropped"));
+    co_await sleep(Seconds(0.1));
+    BOOST_TEST(rig.conn->is_connected());
+    BOOST_TEST(!second->aborted);
+    second->inbox.push_back({false, "served"});
+    BOOST_TEST(co_await wait_until([&] { return rig.received.size() == 1; }));
+    co_await rig.conn->disconnect();
+  }());
+}
+
+BOOST_AUTO_TEST_CASE(connect_in_background_returns_at_once_and_connects) {
+  run_sync([]() -> Awaitable<void> {
+    Rig rig(co_await asio::this_coro::executor);
+    co_await rig.make();
+    rig.add_client();
+    rig.connect_delay_after_first = 0;
+    rig.connect_delay_before_connect = 0.15;
+    double start = now_secs();
+    rig.conn->connect_in_background();
+    BOOST_TEST(now_secs() - start < 0.05);
+    BOOST_TEST(!rig.conn->is_connected());
+    BOOST_TEST(co_await rig.wait_connected());
+    BOOST_TEST(rig.connect_calls() == 1);
     co_await rig.conn->disconnect();
   }());
 }

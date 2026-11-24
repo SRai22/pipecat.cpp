@@ -72,11 +72,30 @@ Awaitable<void> WebsocketConnection::connect() {
   start_keepalive();
 }
 
+void WebsocketConnection::connect_in_background() {
+  if (is_connected() || connecting_ || reconnecting_ || (connect_task_ && !connect_task_->done)) return;
+  connect_task_ = owner_.create_task(background_connect_handler(), "websocket_connect");
+}
+
+Awaitable<void> WebsocketConnection::background_connect_handler() {
+  std::exception_ptr error;
+  try {
+    co_await connect();
+  } catch (...) {
+    error = std::current_exception();
+  }
+  if (error) {
+    if (is_cancellation(error)) std::rethrow_exception(error);
+    logger::warning("{}: background connect failed: {}", owner_.name(), exception_message(error));
+  }
+}
+
 Awaitable<void> WebsocketConnection::disconnect() {
   closing_ = true;
   // Whatever happens to the waits below, the client is released before this returns or rethrows.
   std::exception_ptr error;
   try {
+    if (connect_task_) co_await owner_.cancel_task(std::exchange(connect_task_, nullptr));
     if (keepalive_task_) co_await owner_.cancel_task(std::exchange(keepalive_task_, nullptr));
     if (receive_task_) {
       auto task = std::exchange(receive_task_, nullptr);
@@ -192,12 +211,25 @@ Awaitable<void> WebsocketConnection::receive_task_handler(bool reconnect_first) 
       if (!co_await reconnect(last_error)) break;
       need_reconnect = false;
     }
+    // The loop serves this client even if an on-demand connect() replaces client_ meanwhile.
+    auto client = client_;
     std::exception_ptr error;
     try {
-      while (client_) {
-        auto msg = co_await client_->receive();
+      while (client) {
+        auto msg = co_await client->receive();
         attempts_ = 0;
-        co_await on_message_(std::move(msg));
+        // A failing handler is the service's problem, not a lost connection.
+        std::exception_ptr handler_error;
+        try {
+          co_await on_message_(std::move(msg));
+        } catch (...) {
+          handler_error = std::current_exception();
+        }
+        if (handler_error) {
+          if (is_cancellation(handler_error)) std::rethrow_exception(handler_error);
+          logger::warning("{}: error handling a websocket message: {}", owner_.name(), exception_message(handler_error));
+          co_await on_error_(handler_error, false);
+        }
       }
     } catch (...) {
       error = std::current_exception();
@@ -205,8 +237,14 @@ Awaitable<void> WebsocketConnection::receive_task_handler(bool reconnect_first) 
     if (error && is_cancellation(error)) std::rethrow_exception(error);
     if (closing_) break;
     // A send in flight holds its own reference to the client, so dropping ours is safe.
-    if (client_) client_->abort();
-    client_.reset();
+    if (client) client->abort();
+    if (client_ == client) {
+      client_.reset();
+    } else if (client_) {
+      // connect() replaced the dead client while this loop was waking up: serve the new one.
+      need_reconnect = false;
+      continue;
+    }
     if (!error) break;
     bool closed_normally = false;
     try {

@@ -109,8 +109,8 @@ Awaitable<void> ElevenLabsRealtimeSTTService::send_audio(const std::string& audi
 }
 
 Awaitable<void> ElevenLabsRealtimeSTTService::run_stt(const std::string& audio) {
-  if (!ws_->is_connected() && is_usable()) co_await ws_->connect();
-  // While the connection reconnects, audio is dropped.
+  if (!ws_->is_connected() && is_usable()) ws_->connect_in_background();  // process_frame must not wait for it
+  // Until the connection is back, audio is dropped.
   if (ws_->is_connected()) co_await send_audio(audio, false);
 }
 

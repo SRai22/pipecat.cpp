@@ -59,6 +59,9 @@ class WebsocketConnection {
   /// Closes the connection and stops the receive loop. The connection is gone when this returns, even
   /// if it is cancelled.
   Awaitable<void> disconnect();
+  /// Starts `connect()` in a task and returns at once, for callers that must not wait for the handshake
+  /// (a processor's `process_frame`). A no-op while connected or connecting.
+  void connect_in_background();
   bool is_connected() const { return client_ && client_->is_open(); }
   /// Throws `ConnectionError` when not connected, or when the send times out (the transport is then
   /// aborted).
@@ -69,6 +72,7 @@ class WebsocketConnection {
   Awaitable<void> send(bool binary, std::string data);
   Awaitable<void> receive_task_handler(bool reconnect_first);
   Awaitable<void> keepalive_task_handler();
+  Awaitable<void> background_connect_handler();
   Awaitable<bool> try_connect(std::exception_ptr& error);
   Awaitable<bool> reconnect(std::exception_ptr last_error);
   void start_keepalive();
@@ -83,6 +87,7 @@ class WebsocketConnection {
   std::shared_ptr<WebsocketClient> client_;
   Task receive_task_;
   Task keepalive_task_;
+  Task connect_task_;
   bool closing_ = false;
   bool connecting_ = false;
   bool reconnecting_ = false;

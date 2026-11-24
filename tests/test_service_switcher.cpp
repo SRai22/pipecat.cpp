@@ -381,6 +381,30 @@ BOOST_AUTO_TEST_CASE(a_service_that_recovers_can_be_switched_back_to) {
   BOOST_TEST(s.lanes[0]->spoken == 1);
 }
 
+BOOST_AUTO_TEST_CASE(a_switcher_built_over_unusable_members_reports_when_one_recovers) {
+  std::vector<std::shared_ptr<FailingLane>> lanes{std::make_shared<FailingLane>("a"), std::make_shared<FailingLane>("b")};
+  run_sync([&]() -> Awaitable<void> {
+    for (auto& l : lanes) co_await l->set_usable(false);
+  }());
+  ServiceSwitcher switcher(std::vector<FrameProcessorPtr>(lanes.begin(), lanes.end()));
+  BOOST_TEST(!switcher.is_usable());
+  std::vector<bool> changes;
+  switcher.add_event_handler("on_usable_changed", [&](bool usable) { changes.push_back(usable); });
+  run_sync([&]() -> Awaitable<void> { co_await lanes[1]->set_usable(true); }());
+  BOOST_TEST(switcher.is_usable());
+  BOOST_REQUIRE_EQUAL(changes.size(), 1u);
+  BOOST_TEST(changes[0]);
+}
+
+BOOST_AUTO_TEST_CASE(a_member_event_after_the_switcher_is_gone_is_harmless) {
+  auto lane = std::make_shared<FailingLane>("a");
+  {
+    ServiceSwitcher switcher(std::vector<FrameProcessorPtr>{lane});
+  }
+  run_sync([&]() -> Awaitable<void> { co_await lane->set_usable(false); }());
+  BOOST_TEST(!lane->is_usable());
+}
+
 BOOST_AUTO_TEST_CASE(a_switcher_needs_at_least_one_service) {
   BOOST_CHECK_THROW(ServiceSwitcher(std::vector<FrameProcessorPtr>{}), std::invalid_argument);
 }

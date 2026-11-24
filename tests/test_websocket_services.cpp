@@ -133,8 +133,15 @@ BOOST_AUTO_TEST_CASE(deepgram_stt_reconnects_on_demand_when_audio_arrives_after_
   });
   DeepgramSTTOptions options;
   options.api_key = "key";
+  // The first audio after the close starts the connect and is dropped; the next one is sent.
+  auto reconnected = wait_until_frame([] { return current_server->connections().size() >= 2; });
   auto [result, connections] = run_sync(run_with_server<DeepgramSTTService>(
-      options, {close_once, audio(), wait_until_frame([] { return current_server->connections().size() >= 2; })}, handler));
+      options,
+      {close_once, audio(), reconnected, audio(),
+       wait_until_frame([] {
+         return current_server->connections().size() >= 2 && !current_server->connections()[1].messages.empty();
+       })},
+      handler));
   BOOST_REQUIRE_EQUAL(connections.size(), 2u);
   BOOST_TEST(connections[1].messages.size() >= 1u);
 }

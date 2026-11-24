@@ -114,6 +114,7 @@ class ServiceSwitcher : public ParallelPipeline {
   std::vector<FrameProcessorPtr> services_;
   std::shared_ptr<ServiceSwitcherStrategy> strategy_;
   bool last_usable_ = true;
+  std::shared_ptr<void> alive_ = std::make_shared<char>();
   std::vector<std::pair<FrameProcessor*, uint64_t>> usable_handlers_;
   /// Ids of the settings updates handed to inactive services, consumed again on their way out. A
   /// small ring is enough: an update crosses its service long before the ring wraps.

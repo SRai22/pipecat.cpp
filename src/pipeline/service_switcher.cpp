@@ -110,7 +110,9 @@ ServiceSwitcher::ServiceSwitcher(std::vector<FrameProcessorPtr> services, std::s
     : ParallelPipeline(make_branches(services, strategy)), services_(services), strategy_(std::move(strategy)) {
   // The aggregate changes when a member's does. Handlers run after the member's flag is set, so is_usable() is current.
   for (auto& service : services_) {
-    auto id = service->add_event_handler("on_usable_changed", [this](bool) -> Awaitable<void> {
+    // A handler copied by a member's event dispatch can outlive the switcher; `alive` tells it so.
+    auto id = service->add_event_handler("on_usable_changed", [this, alive = std::weak_ptr<void>(alive_)](bool) -> Awaitable<void> {
+      if (alive.expired()) co_return;
       bool now = is_usable();
       if (now == last_usable_) co_return;
       last_usable_ = now;
@@ -118,9 +120,11 @@ ServiceSwitcher::ServiceSwitcher(std::vector<FrameProcessorPtr> services, std::s
     });
     usable_handlers_.emplace_back(service.get(), id);
   }
+  last_usable_ = is_usable();  // members may already be unusable
 }
 
 ServiceSwitcher::~ServiceSwitcher() {
+  alive_.reset();
   for (auto& [service, id] : usable_handlers_) service->remove_event_handler("on_usable_changed", id);
 }
 

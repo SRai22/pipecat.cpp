@@ -73,8 +73,8 @@ Awaitable<void> DeepgramSTTService::cancel(std::shared_ptr<CancelFrame> frame) {
 }
 
 Awaitable<void> DeepgramSTTService::run_stt(const std::string& audio) {
-  if (!ws_->is_connected() && is_usable()) co_await ws_->connect();
-  if (!ws_->is_connected()) co_return;  // reconnecting: this audio is dropped
+  if (!ws_->is_connected() && is_usable()) ws_->connect_in_background();  // process_frame must not wait for it
+  if (!ws_->is_connected()) co_return;  // not connected yet: this audio is dropped
   last_send_time_ = now_secs();
   co_await ws_->send_binary(audio);
 }
