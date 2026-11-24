@@ -2,7 +2,9 @@
 #include <boost/test/unit_test.hpp>
 
 #include "pipecat/observers/error_observer.hpp"
+#include "pipecat/observers/bot_speech_observer.hpp"
 #include "pipecat/observers/function_call_observer.hpp"
+#include "pipecat/observers/speaking_observer.hpp"
 #include "pipecat/testing/utils.hpp"
 
 using namespace pipecat;
@@ -181,6 +183,93 @@ BOOST_AUTO_TEST_CASE(a_failed_call_carries_its_error_and_no_result) {
   BOOST_TEST(f->error.value_or("") == "handler raised");
   BOOST_TEST(!f->result.has_value());
   BOOST_TEST(find(events, FunctionCallEventKind::Cancelled, "c10") != nullptr);
+}
+
+BOOST_AUTO_TEST_CASE(speaking_observer_reports_each_layer_with_the_start_of_closed_stretches) {
+  auto observer = std::make_shared<SpeakingObserver>(counting_clock());
+  std::vector<SpeechEvent> events;
+  observer->add_event_handler("on_speech_event", [&](SpeechEvent e) { events.push_back(std::move(e)); });
+  auto vad_start = std::make_shared<VADUserStartedSpeakingFrame>(0.2);
+  vad_start->timestamp = 1000.0;
+  auto vad_stop = std::make_shared<VADUserStoppedSpeakingFrame>(0.7);
+  vad_stop->timestamp = 1005.0;
+  run_sync(run_test(std::make_shared<Passer>(),
+                    {.frames_to_send = {vad_start, pause(), vad_stop, pause(), std::make_shared<UserStartedSpeakingFrame>(),
+                                        pause(), std::make_shared<UserStoppedSpeakingFrame>(), pause(),
+                                        std::make_shared<BotStartedSpeakingFrame>(), pause(),
+                                        std::make_shared<InterruptionFrame>(), pause(),
+                                        std::make_shared<BotStoppedSpeakingFrame>(), pause()},
+                     .observers = {observer}}));
+  auto find_kind = [&](SpeechEventKind kind) -> const SpeechEvent* {
+    for (auto& e : events)
+      if (e.kind == kind) return &e;
+    return nullptr;
+  };
+  auto* speech_start = find_kind(SpeechEventKind::UserSpeechStarted);
+  auto* speech_stop = find_kind(SpeechEventKind::UserSpeechStopped);
+  BOOST_REQUIRE(speech_start && speech_stop);
+  BOOST_TEST(speech_start->timestamp == 999.8, boost::test_tools::tolerance(1e-9));  // timed to when speech began
+  BOOST_TEST(speech_stop->timestamp == 1004.3, boost::test_tools::tolerance(1e-9));
+  BOOST_TEST(speech_stop->started_at.value_or(0) == 999.8, boost::test_tools::tolerance(1e-9));
+  auto* turn_start = find_kind(SpeechEventKind::UserTurnStarted);
+  auto* turn_stop = find_kind(SpeechEventKind::UserTurnStopped);
+  BOOST_REQUIRE(turn_start && turn_stop);
+  BOOST_TEST(turn_stop->started_at.value_or(0) == turn_start->timestamp);
+  auto* bot_stop = find_kind(SpeechEventKind::BotSpeechStopped);
+  BOOST_REQUIRE(bot_stop && find_kind(SpeechEventKind::BotSpeechStarted) && find_kind(SpeechEventKind::Interruption));
+  BOOST_TEST(bot_stop->started_at.value_or(0) == find_kind(SpeechEventKind::BotSpeechStarted)->timestamp);
+  BOOST_TEST(!find_kind(SpeechEventKind::Interruption)->started_at.has_value());
+  BOOST_TEST(events.size() == 7);
+}
+
+BOOST_AUTO_TEST_CASE(a_stretch_closing_without_an_opening_has_no_start) {
+  auto observer = std::make_shared<SpeakingObserver>(counting_clock());
+  std::vector<SpeechEvent> events;
+  observer->add_event_handler("on_speech_event", [&](SpeechEvent e) { events.push_back(std::move(e)); });
+  run_sync(run_test(std::make_shared<Passer>(),
+                    {.frames_to_send = {std::make_shared<BotStoppedSpeakingFrame>(), pause()}, .observers = {observer}}));
+  BOOST_REQUIRE(events.size() == 1);
+  BOOST_TEST((events[0].kind == SpeechEventKind::BotSpeechStopped));
+  BOOST_TEST(!events[0].started_at.has_value());
+  BOOST_TEST(std::string(to_string(events[0].kind)) == "bot_speech_stopped");
+}
+
+BOOST_AUTO_TEST_CASE(bot_speech_observer_reports_spoken_text_and_when_speech_ends) {
+  auto observer = std::make_shared<BotSpeechObserver>();
+  std::vector<std::string> texts;
+  std::vector<bool> ended;
+  observer->add_event_handler("on_bot_text", [&](std::shared_ptr<TTSTextFrame> f) { texts.push_back(f->text); });
+  observer->add_event_handler("on_bot_speech_ended", [&](bool interrupted) { ended.push_back(interrupted); });
+  auto sound = std::make_shared<TTSTextFrame>("[laugh]", TextType::EXPRESSION_SOUND);
+  run_sync(run_test(std::make_shared<Passer>(),
+                    {.frames_to_send = {std::make_shared<TTSStartedFrame>(), pause(),
+                                        std::make_shared<TTSTextFrame>("Hello", TextType::WORD), pause(), sound, pause(),
+                                        std::make_shared<TTSTextFrame>("   ", TextType::WORD), pause(),
+                                        std::make_shared<BotStoppedSpeakingFrame>(), pause()},
+                     .observers = {observer}}));
+  BOOST_TEST(texts == std::vector<std::string>{"Hello"});  // no expression sound, no blank text
+  BOOST_TEST(ended == std::vector<bool>{false});
+}
+
+BOOST_AUTO_TEST_CASE(bot_speech_observer_ends_speech_on_interruption_and_drops_the_cut_off_text) {
+  auto observer = std::make_shared<BotSpeechObserver>();
+  std::vector<std::string> texts;
+  std::vector<bool> ended;
+  observer->add_event_handler("on_bot_text", [&](std::shared_ptr<TTSTextFrame> f) { texts.push_back(f->text); });
+  observer->add_event_handler("on_bot_speech_ended", [&](bool interrupted) { ended.push_back(interrupted); });
+  auto kept = std::make_shared<TTSTextFrame>("kept", TextType::WORD);
+  kept->interruptible = false;
+  run_sync(run_test(std::make_shared<Passer>(),
+                    {.frames_to_send = {std::make_shared<TTSTextFrame>("first", TextType::WORD), pause(),
+                                        std::make_shared<InterruptionFrame>(), pause(),
+                                        std::make_shared<TTSTextFrame>("cut off", TextType::WORD), pause(), kept, pause(),
+                                        std::make_shared<TTSStartedFrame>(), pause(),
+                                        std::make_shared<TTSTextFrame>("next", TextType::WORD), pause(),
+                                        std::make_shared<BotStoppedSpeakingFrame>(), pause()},
+                     .observers = {observer}}));
+  // "cut off" is the old reply's; uninterruptible text plays on; the next reply starts with TTSStartedFrame.
+  BOOST_TEST(texts == (std::vector<std::string>{"first", "kept", "next"}));
+  BOOST_TEST(ended == (std::vector<bool>{true, false}));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
