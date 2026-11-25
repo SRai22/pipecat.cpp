@@ -74,8 +74,8 @@ struct RTVIObserverParams {
 /// Handles messages from an RTVI client and sends the bot's replies.
 ///
 /// Sits first in the pipeline. Handles client-ready (answered with
-/// bot-ready by `set_bot_ready()`), send-text, client-message,
-/// disconnect-bot, dtmf and llm-function-call-result.
+/// bot-ready by `set_bot_ready()`), send-text, send-file, client-message,
+/// disconnect-bot, dtmf, raw-audio(-batch) and llm-function-call-result.
 ///
 /// Events: on_client_ready(), on_client_message(RTVIClientMessage), on_bot_started()
 class RTVIProcessor : public FrameProcessor {

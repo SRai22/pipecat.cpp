@@ -215,6 +215,16 @@ Awaitable<std::optional<std::string>> TTSService::transform_text(std::string tex
   co_return text;
 }
 
+Awaitable<void> TTSService::enqueue_skipped(const Aggregation& aggregation, bool append_to_context) {
+  auto text = trim(aggregation.text);
+  if (text.empty()) co_return;
+  auto frame = std::make_shared<AggregatedTextFrame>(text, aggregation.type);
+  frame->skip_tts = true;
+  frame->raw_text = aggregation.full_match;
+  frame->append_to_context = append_to_context;
+  co_await enqueue_frame(frame);
+}
+
 Awaitable<void> TTSService::speak_aggregation(const Aggregation& aggregation, bool append_to_context) {
   co_await speak_text(aggregation.text, aggregation.type, append_to_context, true, aggregation.full_match);
 }
@@ -337,6 +347,7 @@ Awaitable<void> TTSService::handle_interruption() {
   for (auto& item : kept) output_queue_.put_nowait(std::move(item));
   if (playing_interruptible) current_context_.reset();
   co_await aggregator_->handle_interruption();
+  co_await skipped_aggregator_.handle_interruption();
   expression_formatter_.reset();
   turn_context_id_.reset();
   llm_turn_active_ = false;
@@ -359,7 +370,16 @@ Awaitable<void> TTSService::process_frame(FramePtr frame, FrameDirection directi
 
   auto* text = frame_cast<TextFrame>(frame);
   bool skip = text && text->skip_tts.value_or(false);
-  if (auto* s = frame_cast<LLMFullResponseStartFrame>(frame); s && !s->skip_tts.value_or(false)) {
+  if (auto* llm = frame_cast<LLMTextFrame>(frame); llm && skip) {
+    // Not spoken, but still the bot's output: clients and the context get it as sentences, after the audio
+    // already queued.
+    skipped_append_to_context_ = llm->append_to_context;
+    for (auto& aggregation : co_await skipped_aggregator_.aggregate(llm->text))
+      co_await enqueue_skipped(aggregation, llm->append_to_context);
+  } else if (auto* end = frame_cast<LLMFullResponseEndFrame>(frame); end && end->skip_tts.value_or(false)) {
+    if (auto rest = co_await skipped_aggregator_.flush()) co_await enqueue_skipped(*rest, skipped_append_to_context_);
+    co_await enqueue_frame(frame);
+  } else if (auto* s = frame_cast<LLMFullResponseStartFrame>(frame); s && !s->skip_tts.value_or(false)) {
     co_await finish_turn();
     llm_turn_active_ = true;
     turn_context_id_ = create_context_id();

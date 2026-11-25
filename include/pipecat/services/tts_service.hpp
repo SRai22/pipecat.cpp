@@ -179,6 +179,10 @@ class TTSService : public AIService {
     TextTransform transform;
   };
   std::shared_ptr<TextAggregator> aggregator_;
+  /// Sentences of LLM text marked skip_tts. Separate from `aggregator_`, which may yield tokens.
+  SimpleTextAggregator skipped_aggregator_{TextType::SENTENCE};
+  bool skipped_append_to_context_ = true;
+  Awaitable<void> enqueue_skipped(const Aggregation& aggregation, bool append_to_context);
   std::vector<TextTransformEntry> text_transforms_;
   size_t next_transform_id_ = 0;
   std::optional<std::string> turn_context_id_;

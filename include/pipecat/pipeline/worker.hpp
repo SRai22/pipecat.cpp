@@ -87,6 +87,9 @@ class PipelineWorker : public BaseWorker {
   ~PipelineWorker() override;
 
   const PipelineParams& params() const { return options_.params; }
+  /// What the bot does in this session, as RTVI's `bot-ready` reports it: `metrics`, plus `audio_in`, `video_in`,
+  /// `screen_in`, `audio_out` and `video_out` from the pipeline's transports. A key nothing reports is left out.
+  boost::json::object capabilities() const;
   BasePipeline& pipeline() const { return *pipeline_; }
   std::shared_ptr<void> app_resources() const { return options_.app_resources; }
   FrameProcessorPtr rtvi() const { return rtvi_; }

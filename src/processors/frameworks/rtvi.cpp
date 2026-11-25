@@ -1,5 +1,7 @@
 #include "pipecat/processors/frameworks/rtvi.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <sstream>
 
 #include "pipecat/pipeline/worker.hpp"
@@ -37,6 +39,43 @@ const json::object& obj_at(const json::object& o, std::string_view key) {
   return v && v->is_object() ? v->as_object() : empty;
 }
 
+/// The bytes of standard, padded base64. Throws on anything else.
+std::string strict_base64_decode(std::string_view text) {
+  auto body = text;
+  for (int i = 0; i < 2 && !body.empty() && body.back() == '='; ++i) body.remove_suffix(1);
+  bool alphabet = std::all_of(body.begin(), body.end(), [](unsigned char c) { return std::isalnum(c) || c == '+' || c == '/'; });
+  if (body.empty() || !alphabet || text.size() % 4 != 0) throw std::runtime_error("audio is not valid base64");
+  return base64_decode(body);
+}
+
+/// The audio of a `raw-audio` or `raw-audio-batch` message. Throws if any part of it is malformed.
+std::vector<FramePtr> raw_audio_frames(const json::object& data) {
+  auto positive = [&](const char* key) {
+    auto* v = data.if_contains(key);
+    if (!v || !v->is_int64() || v->as_int64() <= 0 || v->as_int64() > 768000)
+      throw std::runtime_error(std::string("raw audio needs a positive integer ") + key);
+    return static_cast<int>(v->as_int64());
+  };
+  int sample_rate = positive("sampleRate");
+  int channels = positive("numChannels");
+  json::array chunks;
+  if (auto* batch = data.if_contains("base64AudioBatch")) {
+    if (!batch->is_array()) throw std::runtime_error("base64AudioBatch is not a list");
+    chunks = batch->as_array();
+  } else if (auto* one = data.if_contains("base64Audio")) {
+    chunks.push_back(*one);
+  }
+  if (chunks.empty()) throw std::runtime_error("raw audio message has no audio");
+  std::vector<FramePtr> frames;
+  for (auto& chunk : chunks) {
+    if (!chunk.is_string()) throw std::runtime_error("audio is not a string");
+    auto pcm = strict_base64_decode(chunk.as_string());
+    if (pcm.size() % (2 * static_cast<size_t>(channels)) != 0) throw std::runtime_error("audio ends mid-sample");
+    frames.push_back(std::make_shared<InputAudioRawFrame>(std::move(pcm), sample_rate, channels));
+  }
+  return frames;
+}
+
 }  // namespace
 
 //
@@ -65,7 +104,9 @@ Awaitable<void> RTVIProcessor::set_bot_ready(std::optional<json::object> about) 
   std::string version = rtvi::PROTOCOL_VERSION;
   if (client_version_[0] == rtvi::LEGACY_SUPPORTED_MAJOR)
     version = std::format("{}.{}.{}", client_version_[0], client_version_[1], client_version_[2]);
-  co_await push_transport_message(rtvi::message("bot-ready", json::object{{"version", version}, {"about", a}}, client_ready_id_));
+  json::object ready{{"version", version}, {"about", a}};
+  if (is_set_up() && processor_setup().pipeline_worker) ready["capabilities"] = pipeline_worker().capabilities();
+  co_await push_transport_message(rtvi::message("bot-ready", std::move(ready), client_ready_id_));
 }
 
 Awaitable<void> RTVIProcessor::interrupt_bot() { co_await broadcast_interruption(); }
@@ -158,6 +199,9 @@ Awaitable<void> RTVIProcessor::handle_message(json::object message) {
       co_await handle_send_text(id, data);
     } else if (type == "send-file") {
       co_await handle_send_file(id, data);
+    } else if (type == "raw-audio" || type == "raw-audio-batch") {
+      // Decoded whole before any of it is pushed: a bad chunk drops the batch.
+      for (auto& f : raw_audio_frames(data)) co_await push_frame(f);
     } else if (type == "dtmf") {
       if (auto* buttons = data.if_contains("buttons"); buttons && buttons->is_array()) {
         for (auto& b : buttons->as_array())
@@ -448,7 +492,7 @@ void RTVIObserver::messages_for(const FramePushed& data, std::vector<json::objec
   // with the audio); everything else on its first push.
   if (auto agg = frame_ptr_cast<AggregatedTextFrame>(frame)) {
     if (!dynamic_cast<BaseOutputTransport*>(data.source)) return;
-    if (bot_is_speaking_ || agg->skip_tts.value_or(false)) {
+    if (bot_is_speaking_ || (agg->skip_tts.value_or(false) && queued_text_.empty())) {
       bot_output_messages(*agg, out);
     } else {
       queued_text_.push_back(agg);
@@ -517,6 +561,7 @@ void RTVIObserver::messages_for(const FramePushed& data, std::vector<json::objec
                                                                                 {"function_name", ip->function_name},
                                                                                 {"arguments", ip->arguments}}));
     } else if (auto* r = frame_cast<FunctionCallResultFrame>(frame)) {
+      if (r->properties && !r->properties->is_final) return;  // the call is still running
       out.push_back(rtvi::message("llm-function-call-stopped", json::object{{"tool_call_id", r->tool_call_id},
                                                                             {"cancelled", false},
                                                                             {"function_name", r->function_name},

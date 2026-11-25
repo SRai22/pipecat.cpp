@@ -1,6 +1,8 @@
 #include "pipecat/pipeline/worker.hpp"
 
 #include "pipecat/processors/frameworks/rtvi.hpp"
+#include "pipecat/transports/base_input.hpp"
+#include "pipecat/transports/base_output.hpp"
 
 #include <chrono>
 
@@ -29,6 +31,36 @@ class IdleFrameObserver : public BaseObserver {
 };
 
 }  // namespace
+
+namespace {
+
+/// Adds what the transports at or inside `processor` do to `out`; one that does it makes the key true.
+void add_capabilities(const FrameProcessor& processor, boost::json::object& out) {
+  auto add = [&](const char* key, bool value) {
+    auto* v = out.if_contains(key);
+    out[key] = value || (v && v->as_bool());
+  };
+  if (auto* input = dynamic_cast<const BaseInputTransport*>(&processor)) {
+    add("audio_in", input->params().audio_in_enabled);
+    add("video_in", input->params().video_in_enabled);
+    // With video in, the application picks the sources, so a screen share is unknown.
+    if (!input->params().video_in_enabled) add("screen_in", false);
+  }
+  if (auto* output = dynamic_cast<const BaseOutputTransport*>(&processor)) {
+    add("audio_out", output->params().audio_out_enabled);
+    add("video_out", output->params().video_out_enabled);
+  }
+  for (auto& child : processor.processors()) add_capabilities(*child, out);
+}
+
+}  // namespace
+
+boost::json::object PipelineWorker::capabilities() const {
+  boost::json::object out;
+  out["metrics"] = options_.params.enable_metrics;
+  add_capabilities(*pipeline_, out);
+  return out;
+}
 
 PipelineWorker::PipelineWorker(FrameProcessorPtr pipeline, PipelineWorkerOptions options)
     : BaseWorker(options.name, options.active, "PipelineWorker"),
