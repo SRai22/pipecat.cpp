@@ -17,6 +17,8 @@ std::string str_at(const json::object& o, std::string_view key) {
   return v && v->is_string() ? std::string(v->as_string()) : std::string();
 }
 
+bool is_web_url(const std::string& url) { return starts_with(url, "http://") || starts_with(url, "https://"); }
+
 /// OpenAI content (string or parts) as Messages API content blocks.
 json::array to_content_blocks(const json::value& content) {
   json::array blocks;
@@ -57,9 +59,9 @@ json::array to_content_blocks(const json::value& content) {
             {"type", block_type},
             {"source", json::object{{"type", "base64"}, {"media_type", mime}, {"data", data.substr(data.find(',') + 1)}}}});
       } else {
-        // The provider fetches http(s) images and PDFs itself; nothing here downloads other URLs.
+        // The provider fetches http(s) images and PDFs itself; the service inlines other URLs before this.
         auto url = str_at(f, "url");
-        if (!starts_with(url, "http://") && !starts_with(url, "https://"))
+        if (!is_web_url(url))
           throw std::runtime_error("Anthropic cannot read the file URL " + url + ": only http(s) URLs are passed on");
         blocks.push_back(json::object{{"type", block_type}, {"source", json::object{{"type", "url"}, {"url", url}}}});
       }
@@ -102,6 +104,10 @@ void AnthropicLLMAdapter::store_thinking(const std::vector<std::string>& tool_ca
   if (tool_call_ids.empty() || thinking_blocks.empty()) return;
   // Stored with the first call of the response, which leads its tool_use blocks.
   thinking_by_tool_call_[tool_call_ids.front()] = std::move(thinking_blocks);
+}
+
+bool AnthropicLLMAdapter::supports_file_url(const std::string& url, const std::string& mime_type) const {
+  return is_web_url(url) && (starts_with(mime_type, "image/") || mime_type == "application/pdf");
 }
 
 json::array AnthropicLLMAdapter::to_provider_tools_format(const ToolsSchema& tools) const {
@@ -235,8 +241,9 @@ Awaitable<void> AnthropicLLMService::process_context(LLMContextPtr context) {
   std::exception_ptr error;
 
   try {
+    auto resolved = co_await resolve_files(*context);
     co_await HttpClient::stream(
-        "POST", anthropic_.base_url + "/messages", request_headers(), json::serialize(build_request(*context, true)),
+        "POST", anthropic_.base_url + "/messages", request_headers(), json::serialize(build_request(resolved, true)),
         [&](std::string_view data) -> Awaitable<void> {
           for (auto& ev : sse.feed(data)) {
             boost::system::error_code ec;
@@ -331,8 +338,9 @@ Awaitable<void> AnthropicLLMService::process_context(LLMContextPtr context) {
 
 Awaitable<std::optional<std::string>> AnthropicLLMService::run_inference(const LLMContext& context,
                                                                          InferenceOptions options) {
+  auto resolved = co_await resolve_files(context);
   auto res = co_await HttpClient::request("POST", anthropic_.base_url + "/messages", request_headers(),
-                                          json::serialize(build_request(context, false, options)));
+                                          json::serialize(build_request(resolved, false, options)));
   auto v = json::parse(res.body).as_object();
   if (str_at(v, "stop_reason") == "refusal") co_return std::nullopt;
   std::string text;

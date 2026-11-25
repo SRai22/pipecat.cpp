@@ -20,6 +20,8 @@ namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 class AnthropicLLMAdapter : public BaseLLMAdapter {
  public:
   std::string id_for_llm_specific_messages() const override { return "anthropic"; }
+  /// `http(s)` image and PDF URLs.
+  bool supports_file_url(const std::string& url, const std::string& mime_type) const override;
   LLMInvocationParams get_llm_invocation_params(const LLMContext& context,
                                                 const std::optional<std::string>& system_instruction) const override;
   boost::json::array to_provider_tools_format(const ToolsSchema& tools) const override;

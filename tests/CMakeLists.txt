@@ -18,6 +18,7 @@ add_executable(pipecat_tests
   test_redaction.cpp
   test_observers.cpp
   test_files.cpp
+  test_file_resolver.cpp
   test_ttfat.cpp
   test_tts_audio_base.cpp
   test_perception.cpp

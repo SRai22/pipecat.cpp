@@ -3,6 +3,7 @@ target_sources(pipecat PRIVATE
   base_object.cpp
   data.cpp
   errors.cpp
+  file_resolver.cpp
   image.cpp
   logger.cpp
   network.cpp

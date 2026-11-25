@@ -23,6 +23,7 @@ LLMService::LLMService(json::object settings, LLMServiceOptions options, std::un
   register_event_handler("on_function_calls_cancelled");
   register_event_handler("on_completion_timeout");
   add_extension(std::make_shared<AsyncToolLLMExtension>());
+  if (!options_.file_resolver) options_.file_resolver = std::make_shared<FileResolver>();
 }
 
 LLMService::~LLMService() = default;
@@ -158,6 +159,36 @@ LLMInvocationParams LLMService::invocation_params(const LLMContext& context,
   LLMContext offered(context.messages(), std::make_shared<ToolsSchema>(std::move(standard), std::move(custom)),
                      context.tool_choice());
   return adapter_->get_llm_invocation_params(offered, system);
+}
+
+Awaitable<LLMContext> LLMService::resolve_files(const LLMContext& context) {
+  LLMContext out = context;  // copied up front: the caller's context may change while a file downloads
+  auto& resolver = *options_.file_resolver;
+  for (auto& message : out.mutable_messages()) {
+    if (!message.is_object()) continue;
+    auto* content = message.as_object().if_contains("content");
+    if (!content || !content->is_array()) continue;
+    for (auto& item : content->as_array()) {
+      if (!item.is_object()) continue;
+      auto* type = item.as_object().if_contains("type");
+      if (!type || !type->is_string() || type->as_string() != "file_url") continue;
+      auto file = item.as_object().at("file").as_object();
+      std::string url(file.at("url").as_string());
+      std::string mime(file.at("mime_type").as_string());
+      if (adapter_->supports_file_url(url, mime)) {
+        // The provider reads it, unless it is a web URL only this server can reach.
+        bool web = starts_with(url, "http://") || starts_with(url, "https://");
+        if (!web || co_await resolver.classify(url) == UrlReachability::Public) continue;
+      }
+      file["file_data"] = co_await resolver.ensure_data_url(url, mime);
+      file.erase("url");
+      json::object inlined;
+      inlined["type"] = "file_base64";
+      inlined["file"] = std::move(file);
+      item = std::move(inlined);
+    }
+  }
+  co_return out;
 }
 
 std::vector<LLMService::RunningFunctionCall> LLMService::running_function_calls() const {

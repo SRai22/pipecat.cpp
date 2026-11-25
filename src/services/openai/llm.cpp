@@ -82,8 +82,9 @@ Awaitable<void> OpenAILLMService::process_context(LLMContextPtr context) {
   SSEParser sse;
   std::exception_ptr error;
 
-  auto body = json::serialize(build_chat_completion_params(*context));
   try {
+    auto resolved = co_await resolve_files(*context);
+    auto body = json::serialize(build_chat_completion_params(resolved));
     co_await HttpClient::stream(
         "POST", openai_options_.base_url + "/chat/completions", request_headers(), body,
         [&](std::string_view data) -> Awaitable<void> {
@@ -154,7 +155,8 @@ Awaitable<void> OpenAILLMService::process_context(LLMContextPtr context) {
 
 Awaitable<std::optional<std::string>> OpenAILLMService::run_inference(const LLMContext& context,
                                                                       InferenceOptions options) {
-  auto params = build_chat_completion_params(context, options);
+  auto resolved = co_await resolve_files(context);
+  auto params = build_chat_completion_params(resolved, options);
   params["stream"] = false;
   params.erase("stream_options");
   auto res = co_await HttpClient::request("POST", openai_options_.base_url + "/chat/completions", request_headers(),
@@ -170,7 +172,8 @@ Awaitable<std::optional<std::string>> OpenAILLMService::run_inference(const LLMC
 Awaitable<StructuredInferenceResult> OpenAILLMService::run_structured_inference(const LLMContext& context,
                                                                                 InferenceOptions options) {
   if (!options.response_schema) throw std::invalid_argument(name() + ": run_structured_inference needs a response_schema");
-  auto params = build_chat_completion_params(context, options);
+  auto resolved = co_await resolve_files(context);
+  auto params = build_chat_completion_params(resolved, options);
   params["stream"] = false;
   params.erase("stream_options");
   auto url = openai_options_.base_url + "/chat/completions";

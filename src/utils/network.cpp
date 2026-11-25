@@ -304,7 +304,7 @@ Awaitable<int> HttpClient::stream(std::string method, std::string url, Headers h
       if (status >= 200 && status < 300) {
         co_await on_data(data);
       } else {
-        error_body.append(data);
+        error_body.append(data.substr(0, 64 * 1024 - error_body.size()));
       }
     }
   });

@@ -60,6 +60,17 @@ json::object function_response(const json::value& content) {
   return json::object{{"value", decoded}};
 }
 
+bool is_files_api_url(const std::string& url) {
+  if (!starts_with(url, "https://")) return false;
+  std::string host;
+  try {
+    host = parse_url(url).host;
+  } catch (const std::invalid_argument&) {
+    return false;
+  }
+  return host == "googleapis.com" || host.ends_with(".googleapis.com");
+}
+
 json::array to_parts(const json::value& content) {
   json::array parts;
   if (content.is_string()) {
@@ -89,13 +100,10 @@ json::array to_parts(const json::value& content) {
       parts.push_back(json::object{
           {"inlineData", json::object{{"mimeType", str_at(f, "mime_type")}, {"data", data.substr(data.find(',') + 1)}}}});
     } else if (type == "file_url") {
-      // Only the Gemini Files API reads a URL itself; nothing here downloads the others.
+      // Only the Gemini Files API reads a URL itself; the service inlines other URLs before this.
       const auto& f = part.at("file").as_object();
       auto url = str_at(f, "url");
-      auto host = url.substr(std::min<size_t>(8, url.size()));
-      host = host.substr(0, host.find('/'));
-      bool google = starts_with(url, "https://") && (host == "googleapis.com" || (host.size() > 15 && host.compare(host.size() - 15, 15, ".googleapis.com") == 0));
-      if (!google) throw std::runtime_error("Gemini cannot read the file URL " + url + ": only googleapis.com URLs are passed on");
+      if (!is_files_api_url(url)) throw std::runtime_error("Gemini cannot read the file URL " + url + ": only googleapis.com URLs are passed on");
       parts.push_back(json::object{{"fileData", json::object{{"fileUri", url}, {"mimeType", str_at(f, "mime_type")}}}});
     } else {
       parts.push_back(part);  // Already a Gemini part.
@@ -129,6 +137,8 @@ std::string new_call_id() {
 void GeminiLLMAdapter::store_thought_signature(const std::string& tool_call_id, std::string signature) {
   if (!tool_call_id.empty() && !signature.empty()) signature_by_tool_call_[tool_call_id] = std::move(signature);
 }
+
+bool GeminiLLMAdapter::supports_file_url(const std::string& url, const std::string&) const { return is_files_api_url(url); }
 
 json::array GeminiLLMAdapter::to_provider_tools_format(const ToolsSchema& tools) const {
   json::array out;
@@ -257,8 +267,9 @@ Awaitable<void> GeminiLLMService::process_context(LLMContextPtr context) {
                          setting_string("model", gemini_.model));
 
   try {
+    auto resolved = co_await resolve_files(*context);
     co_await HttpClient::stream(
-        "POST", url, request_headers(), json::serialize(build_request(*context)),
+        "POST", url, request_headers(), json::serialize(build_request(resolved)),
         [&](std::string_view data) -> Awaitable<void> {
           for (auto& ev : sse.feed(data)) {
             boost::system::error_code ec;
@@ -339,7 +350,8 @@ Awaitable<void> GeminiLLMService::process_context(LLMContextPtr context) {
 Awaitable<std::optional<std::string>> GeminiLLMService::run_inference(const LLMContext& context,
                                                                       InferenceOptions options) {
   auto url = std::format("{}/models/{}:generateContent", gemini_.base_url, setting_string("model", gemini_.model));
-  auto res = co_await HttpClient::request("POST", url, request_headers(), json::serialize(build_request(context, options)));
+  auto resolved = co_await resolve_files(context);
+  auto res = co_await HttpClient::request("POST", url, request_headers(), json::serialize(build_request(resolved, options)));
   auto v = json::parse(res.body).as_object();
   auto* cands = v.if_contains("candidates");
   if (!cands || !cands->is_array() || cands->as_array().empty()) co_return std::nullopt;
@@ -360,7 +372,8 @@ Awaitable<StructuredInferenceResult> GeminiLLMService::run_structured_inference(
   constexpr double DEFAULT_TIMEOUT_SECS = 30.0;
   double timeout = options.timeout_secs.value_or(DEFAULT_TIMEOUT_SECS);
   auto url = std::format("{}/models/{}:generateContent", gemini_.base_url, setting_string("model", gemini_.model));
-  auto body = json::serialize(build_request(context, options));
+  auto resolved = co_await resolve_files(context);
+  auto body = json::serialize(build_request(resolved, options));
   HttpResponse res;
   bool timed_out = false;
   try {

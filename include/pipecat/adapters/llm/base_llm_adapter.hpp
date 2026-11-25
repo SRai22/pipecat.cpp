@@ -28,6 +28,8 @@ class BaseLLMAdapter {
   virtual LLMInvocationParams get_llm_invocation_params(const LLMContext& context,
                                                         const std::optional<std::string>& system_instruction) const = 0;
   virtual boost::json::array to_provider_tools_format(const ToolsSchema& tools) const = 0;
+  /// Whether the provider reads a `file_url` of this type itself. Other file URLs are fetched and sent inline.
+  virtual bool supports_file_url(const std::string& /*url*/, const std::string& /*mime_type*/) const { return false; }
   /// The messages for logging, with large values (images, audio) shortened.
   boost::json::array get_messages_for_logging(const LLMContext& context) const {
     return context.get_messages(id_for_llm_specific_messages(), true);
@@ -39,6 +41,8 @@ class BaseLLMAdapter {
 class OpenAILLMAdapter : public BaseLLMAdapter {
  public:
   std::string id_for_llm_specific_messages() const override { return "openai"; }
+  /// `http(s)` image URLs.
+  bool supports_file_url(const std::string& url, const std::string& mime_type) const override;
   LLMInvocationParams get_llm_invocation_params(const LLMContext& context,
                                                 const std::optional<std::string>& system_instruction) const override;
   boost::json::array to_provider_tools_format(const ToolsSchema& tools) const override;

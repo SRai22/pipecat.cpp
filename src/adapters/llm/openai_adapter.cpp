@@ -13,6 +13,10 @@ std::string str_at(const json::object& o, std::string_view key) {
   return v && v->is_string() ? std::string(v->as_string()) : std::string();
 }
 
+bool is_provider_url(const std::string& url, const std::string& mime) {
+  return mime.rfind("image/", 0) == 0 && (url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0);
+}
+
 /// Rewrites `file_base64` and `file_url` content items as Chat Completions content.
 json::value with_provider_files(const json::value& message) {
   if (!message.is_object()) return message;
@@ -38,9 +42,9 @@ json::value with_provider_files(const json::value& message) {
       else
         throw std::runtime_error("Unsupported 'file' MIME type for OpenAI: " + mime);
     } else {
-      // Only image URLs are fetched by the provider; nothing here downloads the others.
+      // Only image URLs are fetched by the provider; the service inlines the others before this.
       auto url = str_at(f, "url");
-      if (is_image && (url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0))
+      if (is_provider_url(url, mime))
         out.push_back(json::object{{"type", "image_url"}, {"image_url", json::object{{"url", url}}}});
       else
         throw std::runtime_error("OpenAI cannot read the file URL " + url + ": only http(s) image URLs are passed on");
@@ -52,6 +56,10 @@ json::value with_provider_files(const json::value& message) {
 }
 
 }  // namespace
+
+bool OpenAILLMAdapter::supports_file_url(const std::string& url, const std::string& mime_type) const {
+  return is_provider_url(url, mime_type);
+}
 
 json::array OpenAILLMAdapter::to_provider_tools_format(const ToolsSchema& tools) const {
   json::array out;

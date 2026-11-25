@@ -13,6 +13,7 @@
 #include "pipecat/services/ai_service.hpp"
 #include "pipecat/services/llm_extension.hpp"
 #include "pipecat/turns/speculation_gate.hpp"
+#include "pipecat/utils/file_resolver.hpp"
 #include "pipecat/utils/network.hpp"
 
 #include "pipecat/version.hpp"
@@ -47,6 +48,10 @@ struct LLMServiceOptions {
   /// Expressive conversation: when set, the LLM is taught the expression tags the TTS service
   /// performs (its TTSMetadataFrame), offered and guided by this policy, so it writes them.
   std::optional<ExpressionPolicy> expression_policy;
+  /// Fetches the files behind URLs in the context that the provider cannot read itself. A default `FileResolver`
+  /// (public `data:` and `http(s)` URLs) is created when unset; set one to add stored files or trusted networks,
+  /// or to share its cache between services.
+  std::shared_ptr<FileResolver> file_resolver;
 };
 
 /// Overrides for a one-shot inference (`run_inference()`).
@@ -172,6 +177,9 @@ class LLMService : public AIService {
   /// Also brings the extensions' built-in tools up to date, and offers them with the context's tools.
   LLMInvocationParams invocation_params(const LLMContext& context,
                                         const std::optional<std::string>& system_override = std::nullopt);
+  /// A copy of `context` for one request, with each `file_url` the provider cannot read (or reach) replaced by the
+  /// file's bytes inline. The context itself is not changed. Throws FileResolverError.
+  Awaitable<LLMContext> resolve_files(const LLMContext& context);
 
   LLMServiceOptions options_;
 
