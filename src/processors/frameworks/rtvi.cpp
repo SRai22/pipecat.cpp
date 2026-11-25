@@ -156,6 +156,8 @@ Awaitable<void> RTVIProcessor::handle_message(json::object message) {
       co_await call_event_handler("on_client_message", RTVIClientMessage{id, f->type, f->data});
     } else if (type == "send-text") {
       co_await handle_send_text(id, data);
+    } else if (type == "send-file") {
+      co_await handle_send_file(id, data);
     } else if (type == "dtmf") {
       if (auto* buttons = data.if_contains("buttons"); buttons && buttons->is_array()) {
         for (auto& b : buttons->as_array())
@@ -249,6 +251,93 @@ Awaitable<void> RTVIProcessor::handle_send_text(const std::string& id, const jso
     auto f = std::make_shared<LLMConfigureOutputFrame>();
     f->skip_tts = current;
     co_await push_frame(f);
+  }
+}
+
+Awaitable<void> RTVIProcessor::handle_send_file(const std::string& id, const json::object& data) {
+  auto content = str_at(data, "content");
+  const auto* file = data.if_contains("file");
+  if (!file || !file->is_object()) throw std::runtime_error("send-file needs a file");
+  const auto& f = file->as_object();
+  auto format = str_at(f, "format");
+  auto* source_value = f.if_contains("source");
+  if (format.empty() || !source_value || !source_value->is_object())
+    throw std::runtime_error("send-file needs a file format and source");
+  const auto& source = source_value->as_object();
+  auto source_type = str_at(source, "type");
+  if (source_type != "bytes" && source_type != "url") {
+    logger::warning("Unsupported file source type: {}", source_type);
+    co_await send_error_response(id, "Unsupported file source type: " + source_type);
+    co_return;
+  }
+  const auto& opts = obj_at(data, "options");
+  auto opt_bool = [&](const char* key, bool def) {
+    auto* v = opts.if_contains(key);
+    return v && v->is_bool() ? v->as_bool() : def;
+  };
+  bool run_immediately = opt_bool("run_immediately", true);
+  bool audio_response = opt_bool("audio_response", true);
+
+  FramePtr frame;
+  std::string name = str_at(f, "name");
+  if (source_type == "bytes") {
+    // `bytes` is raw base64, but a client may send a whole data URL.
+    auto bytes = str_at(source, "bytes");
+    auto data_url = starts_with(bytes, "data:") ? bytes : "data:" + format + ";base64," + bytes;
+    if (starts_with(format, "image/")) {
+      auto comma = data_url.find("base64,");
+      if (comma == std::string::npos) throw std::runtime_error("send-file image is not base64");
+      auto size_of = [&](const char* key) {
+        auto* v = source.if_contains(key);
+        return v && v->is_int64() ? static_cast<int>(v->as_int64()) : 0;
+      };
+      auto image = std::make_shared<UserImageRawFrame>();
+      image->text = content;
+      image->image = base64_decode(std::string_view(data_url).substr(comma + 7));
+      image->size = {size_of("width"), size_of("height")};
+      image->format = format;
+      image->append_to_context = true;
+      image->run_llm = run_immediately;
+      frame = image;
+    } else {
+      auto file_frame = std::make_shared<UserFileRawFrame>();
+      file_frame->file = std::move(data_url);
+      file_frame->type = "bytes";
+      file_frame->filename = name.empty() ? std::nullopt : std::optional<std::string>(name);
+      file_frame->format = format;
+      file_frame->text = content;
+      if (auto* o = opts.if_contains("custom_options"); o && o->is_object()) file_frame->custom_options = o->as_object();
+      file_frame->append_to_context = true;
+      file_frame->run_llm = run_immediately;
+      frame = file_frame;
+    }
+  } else {
+    auto file_frame = std::make_shared<UserFileRawFrame>();
+    file_frame->file = str_at(source, "url");
+    file_frame->type = "url";
+    file_frame->filename = name.empty() ? std::nullopt : std::optional<std::string>(name);
+    file_frame->format = format;
+    file_frame->text = content;
+    if (auto* o = opts.if_contains("custom_options"); o && o->is_object()) file_frame->custom_options = o->as_object();
+    file_frame->append_to_context = true;
+    file_frame->run_llm = run_immediately;
+    frame = file_frame;
+  }
+
+  if (run_immediately) co_await interrupt_bot();
+  auto current = llm_skip_tts_.value_or(false);
+  bool should_skip = !audio_response;
+  bool toggle = current != should_skip;
+  if (toggle) {
+    auto o = std::make_shared<LLMConfigureOutputFrame>();
+    o->skip_tts = should_skip;
+    co_await push_frame(o);
+  }
+  co_await push_frame(frame);
+  if (toggle) {
+    auto o = std::make_shared<LLMConfigureOutputFrame>();
+    o->skip_tts = current;
+    co_await push_frame(o);
   }
 }
 

@@ -83,6 +83,20 @@ json::array to_parts(const json::value& content) {
       } else {
         parts.push_back(json::object{{"fileData", json::object{{"fileUri", url}}}});
       }
+    } else if (type == "file_base64") {
+      const auto& f = part.at("file").as_object();
+      auto data = str_at(f, "file_data");
+      parts.push_back(json::object{
+          {"inlineData", json::object{{"mimeType", str_at(f, "mime_type")}, {"data", data.substr(data.find(',') + 1)}}}});
+    } else if (type == "file_url") {
+      // Only the Gemini Files API reads a URL itself; nothing here downloads the others.
+      const auto& f = part.at("file").as_object();
+      auto url = str_at(f, "url");
+      auto host = url.substr(std::min<size_t>(8, url.size()));
+      host = host.substr(0, host.find('/'));
+      bool google = starts_with(url, "https://") && (host == "googleapis.com" || (host.size() > 15 && host.compare(host.size() - 15, 15, ".googleapis.com") == 0));
+      if (!google) throw std::runtime_error("Gemini cannot read the file URL " + url + ": only googleapis.com URLs are passed on");
+      parts.push_back(json::object{{"fileData", json::object{{"fileUri", url}, {"mimeType", str_at(f, "mime_type")}}}});
     } else {
       parts.push_back(part);  // Already a Gemini part.
     }

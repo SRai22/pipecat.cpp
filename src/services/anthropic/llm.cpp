@@ -1,5 +1,8 @@
 #include "pipecat/services/anthropic/llm.hpp"
 
+#include <algorithm>
+#include <stdexcept>
+
 #include "pipecat/utils/network.hpp"
 #include "pipecat/utils/string.hpp"
 
@@ -42,9 +45,38 @@ json::array to_content_blocks(const json::value& content) {
       } else {
         blocks.push_back(json::object{{"type", "image"}, {"source", json::object{{"type", "url"}, {"url", url}}}});
       }
+    } else if (type == "file_base64" || type == "file_url") {
+      const auto& f = part.at("file").as_object();
+      auto mime = str_at(f, "mime_type");
+      bool image = starts_with(mime, "image/");
+      if (!image && mime != "application/pdf") throw std::runtime_error("Unsupported 'file' MIME type: " + mime);
+      auto block_type = image ? "image" : "document";
+      if (type == "file_base64") {
+        auto data = str_at(f, "file_data");
+        blocks.push_back(json::object{
+            {"type", block_type},
+            {"source", json::object{{"type", "base64"}, {"media_type", mime}, {"data", data.substr(data.find(',') + 1)}}}});
+      } else {
+        // The provider fetches http(s) images and PDFs itself; nothing here downloads other URLs.
+        auto url = str_at(f, "url");
+        if (!starts_with(url, "http://") && !starts_with(url, "https://"))
+          throw std::runtime_error("Anthropic cannot read the file URL " + url + ": only http(s) URLs are passed on");
+        blocks.push_back(json::object{{"type", block_type}, {"source", json::object{{"type", "url"}, {"url", url}}}});
+      }
     } else {
       blocks.push_back(part);  // Already in Messages API form.
     }
+  }
+  // A single image or document goes before the text, as Anthropic recommends.
+  auto is_media = [](const json::value& b) {
+    auto t = str_at(b.as_object(), "type");
+    return t == "image" || t == "document";
+  };
+  auto media = std::count_if(blocks.begin(), blocks.end(), is_media);
+  auto text = std::find_if(blocks.begin(), blocks.end(), [](auto& b) { return str_at(b.as_object(), "type") == "text"; });
+  if (media == 1 && text != blocks.end()) {
+    auto m = std::find_if(blocks.begin(), blocks.end(), is_media);
+    if (m > text) std::rotate(text, m, m + 1);
   }
   return blocks;
 }

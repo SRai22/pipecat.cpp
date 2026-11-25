@@ -103,6 +103,7 @@ class RTVIProcessor : public FrameProcessor {
   Awaitable<void> message_task_handler();
   Awaitable<void> handle_client_ready(const std::string& id, const boost::json::object& data);
   Awaitable<void> handle_send_text(const std::string& id, const boost::json::object& data);
+  Awaitable<void> handle_send_file(const std::string& id, const boost::json::object& data);
   Awaitable<void> send_error_response(const std::string& id, const std::string& error);
 
   bool client_ready_ = false;

@@ -55,6 +55,13 @@ class LLMContext {
   static LLMContextMessage create_image_message(const std::string& image, const std::string& mime_type,
                                                 const std::optional<std::string>& text = std::nullopt,
                                                 const std::string& role = "user");
+  /// A user message with a file: `type` is "bytes" for `file` a base64 data URL, or "url" for a URL, which stays
+  /// unresolved until the provider's messages are built.
+  static LLMContextMessage create_file_message(const std::string& type, const std::string& format,
+                                               const std::string& file,
+                                               const std::optional<std::string>& name = std::nullopt,
+                                               const std::optional<std::string>& text = std::nullopt,
+                                               const std::string& role = "user");
   static LLMContextMessage create_image_url_message(const std::string& url,
                                                     const std::optional<std::string>& text = std::nullopt,
                                                     const std::string& role = "user");

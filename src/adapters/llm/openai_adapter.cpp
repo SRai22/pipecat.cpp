@@ -1,8 +1,57 @@
+#include <stdexcept>
+
 #include "pipecat/adapters/llm/base_llm_adapter.hpp"
 
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
 namespace json = boost::json;
+
+namespace {
+
+std::string str_at(const json::object& o, std::string_view key) {
+  auto* v = o.if_contains(key);
+  return v && v->is_string() ? std::string(v->as_string()) : std::string();
+}
+
+/// Rewrites `file_base64` and `file_url` content items as Chat Completions content.
+json::value with_provider_files(const json::value& message) {
+  if (!message.is_object()) return message;
+  auto* content = message.as_object().if_contains("content");
+  if (!content || !content->is_array()) return message;
+  json::array out;
+  for (auto& item : content->as_array()) {
+    auto type = item.is_object() ? str_at(item.as_object(), "type") : std::string();
+    if (type != "file_base64" && type != "file_url") {
+      out.push_back(item);
+      continue;
+    }
+    const auto& f = item.as_object().at("file").as_object();
+    auto mime = str_at(f, "mime_type");
+    bool is_image = mime.rfind("image/", 0) == 0;
+    if (type == "file_base64") {
+      auto data = str_at(f, "file_data");
+      if (is_image)
+        out.push_back(json::object{{"type", "image_url"}, {"image_url", json::object{{"url", data}}}});
+      else if (mime == "application/pdf")
+        out.push_back(json::object{{"type", "file"},
+                                   {"file", json::object{{"filename", str_at(f, "filename")}, {"file_data", data}}}});
+      else
+        throw std::runtime_error("Unsupported 'file' MIME type for OpenAI: " + mime);
+    } else {
+      // Only image URLs are fetched by the provider; nothing here downloads the others.
+      auto url = str_at(f, "url");
+      if (is_image && (url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0))
+        out.push_back(json::object{{"type", "image_url"}, {"image_url", json::object{{"url", url}}}});
+      else
+        throw std::runtime_error("OpenAI cannot read the file URL " + url + ": only http(s) image URLs are passed on");
+    }
+  }
+  auto copy = message.as_object();
+  copy["content"] = std::move(out);
+  return copy;
+}
+
+}  // namespace
 
 json::array OpenAILLMAdapter::to_provider_tools_format(const ToolsSchema& tools) const {
   json::array out;
@@ -20,7 +69,7 @@ LLMInvocationParams OpenAILLMAdapter::get_llm_invocation_params(
     if (m.is_object() && is_llm_specific_message(m.as_object())) {
       params.messages.push_back(m.as_object().at("llm_specific").as_object().at("message"));
     } else {
-      params.messages.push_back(m);
+      params.messages.push_back(with_provider_files(m));
     }
   }
   if (context.tools()) params.tools = to_provider_tools_format(*context.tools());

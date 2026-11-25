@@ -189,7 +189,7 @@ struct ImageRawFrame {
 struct FileRawFrame {
   virtual ~FileRawFrame();
   std::string file;
-  std::string type;  ///< "url" or "base64".
+  std::string type;  ///< "url", or "bytes" for a base64 data URL.
   std::optional<std::string> filename;
   std::string format;
 };
@@ -767,6 +767,8 @@ struct UserFileRawFrame : InputFileRawFrame {
   std::string user_id;
   std::string text;
   std::optional<bool> append_to_context;
+  /// Options for one LLM provider, such as OpenAI's `detail`.
+  std::optional<boost::json::object> custom_options;
   std::optional<bool> run_llm;
 };
 

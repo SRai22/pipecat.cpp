@@ -239,6 +239,7 @@ class LLMAssistantAggregator : public LLMContextAggregator {
   Awaitable<void> handle_function_call_cancel(const FunctionCallCancelFrame& frame);
   Awaitable<void> maybe_push_context();
   Awaitable<void> handle_user_image_frame(std::shared_ptr<UserImageRawFrame> frame);
+  Awaitable<void> handle_user_file_frame(const UserFileRawFrame& frame);
   /// Encodes the image into the context when it asks for that (`append_to_context`). Returns whether it did.
   Awaitable<bool> maybe_append_image_to_context(const UserImageRawFrame& frame);
   Awaitable<void> handle_text(const TextFrame& frame);

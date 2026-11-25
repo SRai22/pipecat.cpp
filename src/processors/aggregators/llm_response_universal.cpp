@@ -564,6 +564,8 @@ Awaitable<void> LLMAssistantAggregator::process_frame(FramePtr frame, FrameDirec
     co_await handle_function_call_cancel(*fc);
   } else if (auto img = frame_ptr_cast<UserImageRawFrame>(frame)) {
     co_await handle_user_image_frame(img);
+  } else if (auto* file = frame_cast<UserFileRawFrame>(frame)) {
+    co_await handle_user_file_frame(*file);
   } else {
     if (is<UserStartedSpeakingFrame>(frame)) user_speaking_ = true;
     if (is<UserStoppedSpeakingFrame>(frame)) user_speaking_ = false;
@@ -758,6 +760,13 @@ Awaitable<void> LLMAssistantAggregator::handle_user_image_frame(std::shared_ptr<
     appended = co_await maybe_append_image_to_context(*frame);
   }
   if (appended && frame->run_llm.value_or(true)) co_await push_context_frame(FrameDirection::Upstream);
+}
+
+Awaitable<void> LLMAssistantAggregator::handle_user_file_frame(const UserFileRawFrame& frame) {
+  if (!frame.append_to_context.value_or(false)) co_return;
+  context_->add_message(LLMContext::create_file_message(frame.type, frame.format, frame.file, frame.filename,
+                                                        frame.text));
+  if (frame.run_llm.value_or(true)) co_await push_context_frame(FrameDirection::Upstream);
 }
 
 Awaitable<bool> LLMAssistantAggregator::maybe_append_image_to_context(const UserImageRawFrame& frame) {

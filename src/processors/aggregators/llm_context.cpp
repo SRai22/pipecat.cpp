@@ -122,4 +122,20 @@ LLMContextMessage LLMContext::create_image_url_message(const std::string& url, c
   return {{"role", role}, {"content", content}};
 }
 
+LLMContextMessage LLMContext::create_file_message(const std::string& type, const std::string& format,
+                                                  const std::string& file, const std::optional<std::string>& name,
+                                                  const std::optional<std::string>& text, const std::string& role) {
+  json::array content;
+  if (text && !text->empty()) content.push_back(json::object{{"type", "text"}, {"text", *text}});
+  auto filename = name.value_or("");
+  if (type == "url")
+    content.push_back(json::object{
+        {"type", "file_url"}, {"file", json::object{{"url", file}, {"filename", filename}, {"mime_type", format}}}});
+  else
+    content.push_back(json::object{
+        {"type", "file_base64"},
+        {"file", json::object{{"file_data", file}, {"filename", filename}, {"mime_type", format}}}});
+  return {{"role", role}, {"content", content}};
+}
+
 }  // namespace pipecat
