@@ -6,6 +6,7 @@
 #include "pipecat/observers/function_call_observer.hpp"
 #include "pipecat/observers/service_metrics_observer.hpp"
 #include "pipecat/observers/speaking_observer.hpp"
+#include "pipecat/observers/user_bot_latency_observer.hpp"
 #include "pipecat/testing/utils.hpp"
 
 using namespace pipecat;
@@ -343,6 +344,155 @@ BOOST_AUTO_TEST_CASE(service_metrics_observer_reports_latency_and_usage_records)
   BOOST_TEST(usages[2].characters.value_or(0) == 42);
   BOOST_TEST(usages[2].model.value_or("") == "voice");
   BOOST_TEST(std::string(to_string(usages[2].kind)) == "tts");
+}
+
+namespace {
+
+/// Drives a UserBotLatencyObserver by hand with a clock the test sets, so intervals need no waiting.
+struct LatencyRig {
+  double t = 0;
+  std::shared_ptr<UserBotLatencyObserver> observer =
+      std::make_shared<UserBotLatencyObserver>(0.005, [this] { return t; });
+  std::shared_ptr<Passer> stt = std::make_shared<Passer>(), llm = std::make_shared<Passer>(),
+                          tts = std::make_shared<Passer>(), transport = std::make_shared<Passer>();
+  std::vector<double> measured, first_speech;
+  std::vector<LatencyBreakdown> breakdowns;
+
+  LatencyRig() {
+    observer->add_event_handler("on_latency_measured", [this](double v) { measured.push_back(v); });
+    observer->add_event_handler("on_first_bot_speech_latency", [this](double v) { first_speech.push_back(v); });
+    observer->add_event_handler("on_latency_breakdown", [this](LatencyBreakdown b) { breakdowns.push_back(std::move(b)); });
+  }
+  void push(double at, std::shared_ptr<Passer> from, FramePtr frame) {
+    t = at;
+    FramePushed data{from.get(), nullptr, std::move(frame), FrameDirection::Downstream, 0};
+    run_sync(observer->on_push_frame(data));
+  }
+  void ttfb(double at, std::shared_ptr<Passer> from, double value) {
+    auto d = std::make_shared<TTFBMetricsData>();
+    d->processor = from->name();
+    d->value = value;
+    push(at, from, std::make_shared<MetricsFrame>(std::vector<MetricsDataPtr>{d}));
+  }
+  void vad_stopped(double at, double stop_secs) {
+    auto f = std::make_shared<VADUserStoppedSpeakingFrame>(stop_secs);
+    f->timestamp = at;
+    push(at, transport, f);
+  }
+  static const LatencyContribution* find(const LatencyBreakdown& b, const std::string& label) {
+    for (auto& c : b.contributions)
+      if (c.label == label) return &c;
+    return nullptr;
+  }
+};
+
+}  // namespace
+
+BOOST_AUTO_TEST_CASE(user_bot_latency_names_every_part_of_a_turn) {
+  LatencyRig r;
+  r.vad_stopped(10.0, 0.2);
+  r.push(10.1, r.stt, std::make_shared<TranscriptionFrame>("hello", "u", "ts"));
+  r.push(10.3, r.transport, std::make_shared<UserStoppedSpeakingFrame>());
+  r.push(10.4, r.llm, std::make_shared<LLMFullResponseStartFrame>());
+  r.ttfb(10.6, r.llm, 0.15);
+  r.push(10.7, r.llm, std::make_shared<LLMTextFrame>("Hi."));
+  r.push(10.9, r.tts, std::make_shared<TTSAudioRawFrame>());
+  r.push(11.0, r.transport, std::make_shared<BotStartedSpeakingFrame>());
+
+  BOOST_REQUIRE(r.measured.size() == 1);
+  BOOST_TEST(r.measured[0] == 1.2, boost::test_tools::tolerance(1e-9));
+  BOOST_REQUIRE(r.breakdowns.size() == 1);
+  auto& b = r.breakdowns[0];
+  BOOST_TEST(b.total_secs == 1.2, boost::test_tools::tolerance(1e-9));
+  BOOST_TEST((b.measured_from && *b.measured_from == MeasuredFrom::UserSilence));
+  BOOST_TEST(b.user_turn_secs.value_or(0) == 0.5, boost::test_tools::tolerance(1e-9));
+  BOOST_REQUIRE(b.ttfb.size() == 1);
+  BOOST_TEST(b.ttfb[0].duration_secs == 0.15);
+
+  auto endpoint = LatencyRig::find(b, "endpointing wait");
+  BOOST_REQUIRE(endpoint);
+  BOOST_TEST(endpoint->owner == "config: VAD stop_secs");
+  BOOST_TEST((endpoint->owner_kind == LatencyOwnerKind::Setting));
+  BOOST_TEST(endpoint->duration_secs == 0.2, boost::test_tools::tolerance(1e-9));
+  auto transcription = LatencyRig::find(b, "transcription");
+  BOOST_REQUIRE(transcription);
+  BOOST_TEST(transcription->owner == r.stt->name());
+  // The LLM's first chunk and its first text meet, so inference is one stretch from request to first text.
+  auto inference = LatencyRig::find(b, "LLM inference");
+  BOOST_REQUIRE(inference);
+  BOOST_TEST(inference->owner == r.llm->name());
+  BOOST_TEST(inference->duration_secs == 0.3, boost::test_tools::tolerance(1e-9));
+  BOOST_TEST(LatencyRig::find(b, "turn detection")->owner == "config: user turn strategies");
+  BOOST_TEST(LatencyRig::find(b, "speech synthesis")->owner == r.tts->name());
+  BOOST_TEST(LatencyRig::find(b, "output transport")->owner == r.transport->name());
+  BOOST_TEST(!LatencyRig::find(b, "pipeline"));  // the named parts cover the interval
+
+  auto lines = b.turn_contribution_lines();
+  BOOST_REQUIRE(lines.size() == b.contributions.size() + 1);
+  BOOST_TEST(lines.back() == " 1.200s  TOTAL");
+  BOOST_TEST(lines.front() == " 0.200s  endpointing wait     [config: VAD stop_secs]");
+}
+
+BOOST_AUTO_TEST_CASE(user_bot_latency_times_a_greeting_from_the_client_connecting) {
+  LatencyRig r;
+  r.t = 1.0;
+  run_sync(r.observer->on_pipeline_started());
+  r.push(2.0, r.transport, std::make_shared<ClientConnectedFrame>());
+  r.push(2.5, r.llm, std::make_shared<LLMFullResponseStartFrame>());
+  r.push(2.7, r.llm, std::make_shared<LLMTextFrame>("Hi."));
+  r.push(2.9, r.tts, std::make_shared<TTSAudioRawFrame>());
+  r.push(3.0, r.transport, std::make_shared<BotStartedSpeakingFrame>());
+
+  BOOST_REQUIRE(r.first_speech.size() == 1);
+  BOOST_TEST(r.first_speech[0] == 1.0, boost::test_tools::tolerance(1e-9));
+  BOOST_TEST(r.measured.empty());  // no user turn
+  BOOST_REQUIRE(r.breakdowns.size() == 1);
+  auto& b = r.breakdowns[0];
+  BOOST_TEST((b.measured_from && *b.measured_from == MeasuredFrom::ClientConnected));
+  BOOST_TEST(LatencyRig::find(b, "first request")->owner == "bot");
+  // The request-to-text stretch has no entry in the table, so it is reported as pipeline time.
+  auto pipeline = LatencyRig::find(b, "pipeline");
+  BOOST_REQUIRE(pipeline);
+  BOOST_TEST((pipeline->owner_kind == LatencyOwnerKind::Pipeline));
+  BOOST_TEST(pipeline->duration_secs == 0.2, boost::test_tools::tolerance(1e-9));
+  BOOST_TEST(b.total_secs == 1.0, boost::test_tools::tolerance(1e-9));
+  BOOST_TEST(b.turn_contribution_lines().back() == " 1.000s  TOTAL (from client connected)");
+}
+
+BOOST_AUTO_TEST_CASE(user_bot_latency_reports_function_handlers_and_ignores_a_user_who_speaks_again) {
+  LatencyRig r;
+  r.vad_stopped(10.0, 0.0);
+  r.push(10.1, r.llm, std::make_shared<LLMFullResponseStartFrame>());
+  r.ttfb(10.2, r.llm, 0.1);
+  auto call = std::make_shared<FunctionCallInProgressFrame>();
+  call->function_name = "get_weather";
+  call->tool_call_id = "c1";
+  r.push(10.3, r.llm, call);
+  auto result = std::make_shared<FunctionCallResultFrame>();
+  result->tool_call_id = "c1";
+  r.push(10.6, r.llm, result);
+  r.push(10.7, r.llm, std::make_shared<LLMTextFrame>("Sunny."));
+  r.push(10.8, r.tts, std::make_shared<TTSAudioRawFrame>());
+  r.push(10.9, r.transport, std::make_shared<BotStartedSpeakingFrame>());
+
+  BOOST_REQUIRE(r.breakdowns.size() == 1);
+  auto& b = r.breakdowns[0];
+  BOOST_REQUIRE(b.function_calls.size() == 1);
+  BOOST_TEST(b.function_calls[0].duration_secs == 0.3, boost::test_tools::tolerance(1e-9));
+  auto handler = LatencyRig::find(b, "function handler");
+  BOOST_REQUIRE(handler);
+  BOOST_TEST(handler->owner == "get_weather");
+  BOOST_TEST(LatencyRig::find(b, "LLM tool call")->owner == r.llm->name());
+  // Request-to-first-chunk is named, but VAD stop to request and handler end to text have no entry.
+  BOOST_TEST(LatencyRig::find(b, "pipeline")->duration_secs == 0.2, boost::test_tools::tolerance(1e-9));
+  BOOST_TEST(b.total_secs == 0.9, boost::test_tools::tolerance(1e-9));
+
+  // A user who speaks again before the bot answers abandons the measurement.
+  r.vad_stopped(20.0, 0.0);
+  r.push(20.5, r.transport, std::make_shared<VADUserStartedSpeakingFrame>());
+  r.push(21.0, r.transport, std::make_shared<BotStartedSpeakingFrame>());
+  BOOST_TEST(r.measured.size() == 1);
+  BOOST_TEST(r.breakdowns.size() == 1);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
