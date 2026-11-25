@@ -68,6 +68,7 @@ LLMUserAggregator::LLMUserAggregator(LLMContextPtr context, LLMUserAggregatorPar
   register_event_handler("on_user_turn_idle");
   register_event_handler("on_user_waiting");
   register_event_handler("on_user_turn_message_added");
+  register_event_handler("on_user_backchannel");
   register_event_handler("on_user_mute_started");
   register_event_handler("on_user_mute_stopped");
 }
@@ -153,6 +154,9 @@ Awaitable<void> LLMUserAggregator::process_frame(FramePtr frame, FrameDirection 
     co_await push_frame(frame, direction);
   } else if (auto* tc = frame_cast<LLMSetToolChoiceFrame>(frame)) {
     set_tool_choice(tc->tool_choice);
+  } else if (auto* bc = frame_cast<UserBackchannelFrame>(frame)) {
+    co_await call_event_handler("on_user_backchannel", UserBackchannelMessage{bc->text, bc->timestamp, bc->user_id});
+    co_await push_frame(frame, direction);
   } else if (is<ProposedUserStartedSpeakingFrame>(frame)) {
     if (!controller_->resolves_proposed_turn_start_frames()) co_await push_frame(frame, direction);
   } else if (is<ProposedUserStoppedSpeakingFrame>(frame)) {
@@ -457,6 +461,7 @@ LLMAssistantAggregator::LLMAssistantAggregator(LLMContextPtr context, LLMAssista
                                                          params.enable_auto_context_summarization)) {
   register_event_handler("on_assistant_turn_started");
   register_event_handler("on_assistant_turn_stopped");
+  register_event_handler("on_assistant_backchannel");
   register_event_handler("on_summary_applied");
   // The summarizer asks the LLM service, which sits upstream of the aggregator.
   summarizer_->add_event_handler("on_request_summarization",
@@ -580,6 +585,10 @@ Awaitable<void> LLMAssistantAggregator::handle_text(const TextFrame& frame) {
   if (dynamic_cast<const TranscriptionFrame*>(&frame) || dynamic_cast<const InterimTranscriptionFrame*>(&frame) ||
       dynamic_cast<const TranslationFrame*>(&frame) || dynamic_cast<const EagerTranscriptionFrame*>(&frame))
     co_return;
+  // Reported once, by the segment the TTS will speak, not by the TTSTextFrame that follows it.
+  if (auto* agg = dynamic_cast<const AggregatedTextFrame*>(&frame);
+      agg && !dynamic_cast<const TTSTextFrame*>(agg) && agg->text_type == TextType::BACKCHANNEL && agg->will_be_spoken)
+    co_await call_event_handler("on_assistant_backchannel", AssistantBackchannelMessage{agg->text, time_now_iso8601()});
   if (!frame.append_to_context) co_return;
   std::string text = frame.text;
   if (auto* agg = dynamic_cast<const AggregatedTextFrame*>(&frame); agg && agg->raw_text) text = *agg->raw_text;

@@ -83,6 +83,45 @@ BOOST_AUTO_TEST_CASE(assistant_aggregates_llm_response) {
   BOOST_TEST(stopped->content == "Hi there.");
 }
 
+BOOST_AUTO_TEST_CASE(user_backchannel_is_reported_and_kept_out_of_the_context) {
+  auto context = std::make_shared<LLMContext>();
+  LLMContextAggregatorPair pair(context);
+  std::optional<UserBackchannelMessage> got;
+  pair.user()->add_event_handler("on_user_backchannel", [&](UserBackchannelMessage m) { got = m; });
+  auto f = std::make_shared<UserBackchannelFrame>();
+  f->text = "mhm";
+  f->user_id = "u1";
+  f->timestamp = "t0";
+  auto result = run_sync(run_test(pair.user(), {.frames_to_send = {f}}));
+  BOOST_REQUIRE(got);
+  BOOST_TEST(got->content == "mhm");
+  BOOST_TEST(got->user_id == "u1");
+  BOOST_TEST(got->timestamp == "t0");
+  BOOST_TEST(context->messages().empty());
+  bool passed = false;
+  for (auto& d : result.down) passed |= is<UserBackchannelFrame>(d);
+  BOOST_TEST(passed);
+}
+
+BOOST_AUTO_TEST_CASE(assistant_backchannel_is_reported_once_by_the_segment_to_be_spoken) {
+  auto context = std::make_shared<LLMContext>();
+  LLMContextAggregatorPair pair(context);
+  std::vector<std::string> got;
+  pair.assistant()->add_event_handler("on_assistant_backchannel",
+                                      [&](AssistantBackchannelMessage m) { got.push_back(m.content); });
+  auto spoken = std::make_shared<AggregatedTextFrame>("Mm-hmm.", TextType::BACKCHANNEL);
+  spoken->will_be_spoken = true;
+  auto tts = std::make_shared<TTSTextFrame>();  // the same words again, after the TTS spoke them
+  tts->text = "Mm-hmm.";
+  tts->text_type = TextType::BACKCHANNEL;
+  tts->will_be_spoken = true;
+  auto unspoken = std::make_shared<AggregatedTextFrame>("Yeah.", TextType::BACKCHANNEL);
+  auto sentence = std::make_shared<AggregatedTextFrame>("Hello.", TextType::SENTENCE);
+  sentence->will_be_spoken = true;
+  run_sync(run_test(pair.assistant(), {.frames_to_send = {spoken, tts, unspoken, sentence}}));
+  BOOST_TEST(got == std::vector<std::string>{"Mm-hmm."}, boost::test_tools::per_element());
+}
+
 BOOST_AUTO_TEST_CASE(function_call_round_trip) {
   auto context = std::make_shared<LLMContext>(json::array{json::object{{"role", "user"}, {"content", "Weather?"}}});
   LLMContextAggregatorPair pair(context);

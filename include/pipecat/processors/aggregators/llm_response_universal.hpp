@@ -40,6 +40,19 @@ struct AssistantTurnStoppedMessage {
   std::string timestamp;
 };
 
+/// A short acknowledgment the user said while the bot talks, such as "mhm"; it stays out of the LLM context.
+struct UserBackchannelMessage {
+  std::string content;
+  std::string timestamp;
+  std::string user_id;
+};
+
+/// A short acknowledgment the assistant said while the user talks, such as "Mm-hmm.".
+struct AssistantBackchannelMessage {
+  std::string content;
+  std::string timestamp;
+};
+
 /// Shared plumbing of the user and assistant aggregators: both write into one
 /// LLMContext.
 class LLMContextAggregator : public FrameProcessor {
@@ -124,6 +137,7 @@ struct LLMUserAggregatorParams {
 /// - on_user_turn_started(), on_user_turn_inference_triggered() (also for a speculative inference)
 /// - on_user_turn_stopped(UserTurnStoppedMessage), on_user_turn_stop_timeout()
 /// - on_user_turn_message_added(UserTurnMessageAddedMessage), on_user_turn_idle(), on_user_waiting()
+/// - on_user_backchannel(UserBackchannelMessage)
 /// - on_user_mute_started(), on_user_mute_stopped()
 class LLMUserAggregator : public LLMContextAggregator, public UserTurnControllerListener {
  public:
@@ -204,6 +218,7 @@ struct LLMAssistantAggregatorParams {
 ///
 /// Events:
 /// - on_assistant_turn_started(), on_assistant_turn_stopped(AssistantTurnStoppedMessage)
+/// - on_assistant_backchannel(AssistantBackchannelMessage)
 /// - on_summary_applied(SummaryAppliedEvent)
 class LLMAssistantAggregator : public LLMContextAggregator {
  public:
