@@ -53,22 +53,39 @@ else()
   endif()
 endif()
 
-# ONNX Runtime (Silero VAD). Not a system package, so the official
-# prebuilt package is fetched.
+# ONNX Runtime (Silero VAD). Not a system package, so Microsoft's prebuilt NuGet package is fetched: it holds
+# the headers and the libraries for every platform. (Its GitHub release downloads are gone.)
 option(PIPECAT_WITH_ONNXRUNTIME "Build ONNX-based analyzers (Silero VAD)" ON)
 set(PIPECAT_ONNXRUNTIME_VERSION "1.20.1" CACHE STRING "ONNX Runtime release to fetch")
+set(PIPECAT_ONNXRUNTIME_SHA256 "9c32108e9a1c78b090a95c2a219f244dd5f067d4caf68fb0f967103f3f20839c"
+  CACHE STRING "SHA256 of that release's NuGet package; change it with the version")
 if(PIPECAT_WITH_ONNXRUNTIME)
-  if(WIN32)
-    set(_ort_pkg "onnxruntime-win-x64-${PIPECAT_ONNXRUNTIME_VERSION}.zip")
-  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
-    set(_ort_pkg "onnxruntime-linux-aarch64-${PIPECAT_ONNXRUNTIME_VERSION}.tgz")
-  else()
-    set(_ort_pkg "onnxruntime-linux-x64-${PIPECAT_ONNXRUNTIME_VERSION}.tgz")
-  endif()
   FetchContent_Declare(onnxruntime
-    URL "https://github.com/microsoft/onnxruntime/releases/download/v${PIPECAT_ONNXRUNTIME_VERSION}/${_ort_pkg}"
+    URL "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${PIPECAT_ONNXRUNTIME_VERSION}/microsoft.ml.onnxruntime.${PIPECAT_ONNXRUNTIME_VERSION}.nupkg"
+    URL_HASH SHA256=${PIPECAT_ONNXRUNTIME_SHA256}
+    DOWNLOAD_NAME onnxruntime-${PIPECAT_ONNXRUNTIME_VERSION}.zip
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
   FetchContent_MakeAvailable(onnxruntime)
+
+  # Lay the package out as include/ and lib/, which the rest of the build and the install rules expect.
+  if(WIN32)
+    set(_ort_rid win-x64)
+  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+    set(_ort_rid linux-arm64)
+  else()
+    set(_ort_rid linux-x64)
+  endif()
+  set(_ort_native "${onnxruntime_SOURCE_DIR}/runtimes/${_ort_rid}/native")
+  set(_ort_root "${CMAKE_BINARY_DIR}/_deps/onnxruntime-layout")
+  file(COPY "${onnxruntime_SOURCE_DIR}/build/native/include/" DESTINATION "${_ort_root}/include")
+  if(WIN32)
+    file(COPY "${_ort_native}/onnxruntime.lib" "${_ort_native}/onnxruntime.dll" DESTINATION "${_ort_root}/lib")
+  else()
+    # The library's soname is libonnxruntime.so.1, which the package does not name it.
+    configure_file("${_ort_native}/libonnxruntime.so" "${_ort_root}/lib/libonnxruntime.so.1" COPYONLY)
+    file(CREATE_LINK libonnxruntime.so.1 "${_ort_root}/lib/libonnxruntime.so" SYMBOLIC)
+  endif()
+  set(onnxruntime_SOURCE_DIR "${_ort_root}")
   add_library(pipecat_onnxruntime SHARED IMPORTED)
   if(WIN32)
     set_target_properties(pipecat_onnxruntime PROPERTIES

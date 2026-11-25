@@ -27,8 +27,8 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-ONNX Runtime (Silero VAD, Smart Turn) and miniaudio (the local audio transport) are fetched at
-configure time; turn them off with `-DPIPECAT_WITH_ONNXRUNTIME=OFF` and `-DPIPECAT_WITH_MINIAUDIO=OFF`.
+ONNX Runtime (Silero VAD, Smart Turn; from Microsoft's NuGet package) and miniaudio (the local audio
+transport) are fetched at configure time; turn them off with `-DPIPECAT_WITH_ONNXRUNTIME=OFF` and `-DPIPECAT_WITH_MINIAUDIO=OFF`.
 
 Image processing is opt-in with `-DPIPECAT_WITH_OPENCV=ON` (system OpenCV 4, or `<PIPECAT_THIRDPARTY_DIR>/OpenCV`
 on Windows). It encodes raw user images as JPEG for the LLM context, resizes output video to
