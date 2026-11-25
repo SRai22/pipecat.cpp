@@ -223,7 +223,10 @@ Awaitable<void> ElevenLabsTTSService::on_message(WebsocketMessage m) {
     if (auto partial = partial_word_.find(context_id); partial != partial_word_.end()) {
       auto word = std::move(partial->second);
       partial_word_.erase(partial);
-      co_await add_word_timestamps(context_id, {{std::move(word.text), word.start}});
+      // Built first: GCC 13 crashes on a braced list passed to a coroutine.
+      std::vector<WordTime> words;
+      words.push_back({std::move(word.text), word.start});
+      co_await add_word_timestamps(context_id, std::move(words));
     }
     co_await remove_audio_context(context_id);
     co_return;

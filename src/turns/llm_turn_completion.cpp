@@ -68,7 +68,9 @@ Awaitable<std::vector<FramePtr>> LLMTurnCompletionExtension::filter_text(FramePt
     verdict_ = Verdict::Incomplete;
     turn_text_buffer_.clear();
     // The bot speaks nothing for an incomplete turn, so the marker is the whole context entry.
-    co_return std::vector<FramePtr>{co_await mark(*incomplete, kind)};
+    std::vector<FramePtr> frames;
+    frames.push_back(co_await mark(*incomplete, kind));
+    co_return frames;
   }
 
   if (auto at = turn_text_buffer_.find(config_.complete_marker); at != std::string::npos) {
@@ -81,7 +83,8 @@ Awaitable<std::vector<FramePtr>> LLMTurnCompletionExtension::filter_text(FramePt
     if (remaining.starts_with(' ')) remaining.erase(0, 1);
     turn_text_buffer_.clear();
     verdict_ = Verdict::Complete;
-    std::vector<FramePtr> frames{co_await mark(config_.complete_marker, "complete")};
+    std::vector<FramePtr> frames;
+    frames.push_back(co_await mark(config_.complete_marker, "complete"));
     if (!remaining.empty()) frames.push_back(std::make_shared<LLMTextFrame>(remaining));
     co_return frames;
   }

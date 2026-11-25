@@ -53,7 +53,8 @@ BOOST_AUTO_TEST_CASE(an_unusable_stt_service_sends_no_audio) {
   auto stt = std::make_shared<CountingSTT>();
   run_sync([&]() -> Awaitable<void> {
     co_await stt->set_usable(false);
-    co_await run_test(stt, {.frames_to_send = {audio(), audio(), std::make_shared<SleepFrame>(0.2)}});
+    std::vector<FramePtr> frames{audio(), audio(), std::make_shared<SleepFrame>(0.2)};
+    co_await run_test(stt, {.frames_to_send = std::move(frames)});
   }());
   BOOST_TEST(stt->calls == 0);
 }
@@ -70,8 +71,9 @@ BOOST_AUTO_TEST_CASE(an_stt_service_works_again_once_usable) {
           co_await stt->set_usable(true);
         },
         asio::detached);
-    co_await run_test(stt, {.frames_to_send = {audio(), std::make_shared<SleepFrame>(0.6), audio(),
-                                                std::make_shared<SleepFrame>(0.2)}});
+    std::vector<FramePtr> frames{audio(), std::make_shared<SleepFrame>(0.6), audio(),
+                                 std::make_shared<SleepFrame>(0.2)};
+    co_await run_test(stt, {.frames_to_send = std::move(frames)});
   }());
   BOOST_TEST(stt->calls == 1);
 }

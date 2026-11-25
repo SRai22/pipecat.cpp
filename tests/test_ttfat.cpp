@@ -36,7 +36,10 @@ class ThinkingLLM : public LLMService {
     co_await sleep(Seconds(0.1));  // reasoning, before the answer
     if (call_) {
       if (!realtime_) co_await stop_ttfat_metrics();
-      co_await run_function_calls({FunctionCallFromLLM{"get_weather", "call_1", json::object{}, context}});
+      // Built first, here and in other tests: GCC 13 crashes on a braced list passed to a coroutine.
+      std::vector<FunctionCallFromLLM> calls;
+      calls.push_back({"get_weather", "call_1", json::object{}, context});
+      co_await run_function_calls(std::move(calls));
     } else {
       co_await push_llm_text("Hi ");
       co_await push_llm_text("there.");
@@ -69,7 +72,10 @@ std::vector<TTFATMetricsData> run_llm(bool call, bool realtime) {
 /// Runs OpenAILLMService against a server that streams `sse`; returns the TTFAT reports.
 Awaitable<std::vector<TTFATMetricsData>> run_openai(std::string sse) {
   auto ex = co_await asio::this_coro::executor;
-  MockHttpServer server(ex, MockHttpResponse{.body = std::move(sse), .content_type = "text/event-stream"});
+  MockHttpResponse canned;
+  canned.body = std::move(sse);
+  canned.content_type = "text/event-stream";
+  MockHttpServer server(ex, canned);
   OpenAILLMOptions options;
   options.api_key = "key";
   options.base_url = server.url("/v1");
@@ -81,9 +87,10 @@ Awaitable<std::vector<TTFATMetricsData>> run_openai(std::string sse) {
   auto context = std::make_shared<LLMContext>(json::array{json::object{{"role", "user"}, {"content", "hello"}}});
   PipelineParams params;
   params.enable_metrics = true;
-  auto result = co_await run_test(llm, {.frames_to_send = {std::make_shared<LLMContextFrame>(context),
-                                                           std::make_shared<SleepFrame>(0.5)},
-                                        .pipeline_params = params});
+  RunTestOptions run;
+  run.frames_to_send = {std::make_shared<LLMContextFrame>(context), std::make_shared<SleepFrame>(0.5)};
+  run.pipeline_params = params;
+  auto result = co_await run_test(llm, std::move(run));
   std::vector<TTFATMetricsData> found;
   for (auto& f : result.down)
     if (auto* m = frame_cast<MetricsFrame>(f))

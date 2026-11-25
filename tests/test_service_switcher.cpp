@@ -373,9 +373,12 @@ BOOST_AUTO_TEST_CASE(a_service_that_recovers_can_be_switched_back_to) {
           co_await s.lanes[0]->set_usable(true);
         },
         asio::detached);
-    r = co_await run_test(s.switcher, {.frames_to_send = {speak("a"), until([&] { return s.switcher->strategy().active_service() == s.lanes[1].get() && s.lanes[0]->is_usable(); }),
-                                                          switch_to(s.lanes[0].get()), speak("b"),
-                                                          until([&] { return s.lanes[0]->spoken == 1; })}});
+    // Built first: GCC 13 crashes on a braced list passed to a coroutine.
+    std::vector<FramePtr> frames{
+        speak("a"),
+        until([&] { return s.switcher->strategy().active_service() == s.lanes[1].get() && s.lanes[0]->is_usable(); }),
+        switch_to(s.lanes[0].get()), speak("b"), until([&] { return s.lanes[0]->spoken == 1; })};
+    r = co_await run_test(s.switcher, {.frames_to_send = std::move(frames)});
   }());
   BOOST_TEST(s.switcher->strategy().active_service() == s.lanes[0].get());
   BOOST_TEST(s.lanes[0]->spoken == 1);

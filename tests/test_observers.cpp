@@ -41,7 +41,7 @@ std::function<double()> counting_clock() {
   return [t] { return *t += 1.0; };
 }
 
-FramePtr pause() { return std::make_shared<SleepFrame>(0.05); }
+FramePtr settle() { return std::make_shared<SleepFrame>(0.05); }
 
 const FunctionCallEvent* find(const std::vector<FunctionCallEvent>& events, FunctionCallEventKind kind,
                               const std::string& id) {
@@ -83,8 +83,8 @@ std::vector<FunctionCallEvent> run_calls(bool include_arguments, bool include_re
   timeout->run_llm = true;
 
   run_sync(run_test(std::make_shared<Passer>(),
-                    {.frames_to_send = {started, pause(), progress, pause(), partial, pause(), result, pause(), timeout,
-                                        pause()},
+                    {.frames_to_send = {started, settle(), progress, settle(), partial, settle(), result, settle(), timeout,
+                                        settle()},
                      .observers = {observer}}));
   return events;
 }
@@ -98,7 +98,7 @@ BOOST_AUTO_TEST_CASE(error_observer_reports_an_error_where_it_is_raised) {
   std::vector<ErrorEvent> events;
   observer->add_event_handler("on_error", [&](ErrorEvent e) { events.push_back(std::move(e)); });
   run_sync(run_test(std::make_shared<Passer>("report"),
-                    {.frames_to_send = {std::make_shared<TextFrame>("rate limited"), pause()}, .observers = {observer}}));
+                    {.frames_to_send = {std::make_shared<TextFrame>("rate limited"), settle()}, .observers = {observer}}));
   BOOST_REQUIRE(!events.empty());
   BOOST_TEST(events[0].message == "rate limited");
   BOOST_TEST((events[0].category == ErrorCategory::RateLimit));
@@ -115,7 +115,7 @@ BOOST_AUTO_TEST_CASE(error_observer_attributes_a_hand_made_error_to_the_pushing_
   std::vector<ErrorEvent> events;
   observer->add_event_handler("on_error", [&](ErrorEvent e) { events.push_back(std::move(e)); });
   run_sync(run_test(std::make_shared<Passer>("raw"),
-                    {.frames_to_send = {std::make_shared<TextFrame>("odd"), pause()}, .observers = {observer}}));
+                    {.frames_to_send = {std::make_shared<TextFrame>("odd"), settle()}, .observers = {observer}}));
   BOOST_REQUIRE(!events.empty());
   BOOST_TEST((events[0].category == ErrorCategory::Unknown));
   BOOST_TEST(!events[0].exception_type.has_value());
@@ -179,7 +179,7 @@ BOOST_AUTO_TEST_CASE(a_failed_call_carries_its_error_and_no_result) {
   cancelled->function_name = "fn";
   cancelled->tool_call_id = "c10";
   run_sync(run_test(std::make_shared<Passer>(),
-                    {.frames_to_send = {failed, pause(), cancelled, pause()}, .observers = {observer}}));
+                    {.frames_to_send = {failed, settle(), cancelled, settle()}, .observers = {observer}}));
   auto* f = find(events, FunctionCallEventKind::Failed, "c9");
   BOOST_REQUIRE(f);
   BOOST_TEST(f->error.value_or("") == "handler raised");
@@ -196,11 +196,11 @@ BOOST_AUTO_TEST_CASE(speaking_observer_reports_each_layer_with_the_start_of_clos
   auto vad_stop = std::make_shared<VADUserStoppedSpeakingFrame>(0.7);
   vad_stop->timestamp = 1005.0;
   run_sync(run_test(std::make_shared<Passer>(),
-                    {.frames_to_send = {vad_start, pause(), vad_stop, pause(), std::make_shared<UserStartedSpeakingFrame>(),
-                                        pause(), std::make_shared<UserStoppedSpeakingFrame>(), pause(),
-                                        std::make_shared<BotStartedSpeakingFrame>(), pause(),
-                                        std::make_shared<InterruptionFrame>(), pause(),
-                                        std::make_shared<BotStoppedSpeakingFrame>(), pause()},
+                    {.frames_to_send = {vad_start, settle(), vad_stop, settle(), std::make_shared<UserStartedSpeakingFrame>(),
+                                        settle(), std::make_shared<UserStoppedSpeakingFrame>(), settle(),
+                                        std::make_shared<BotStartedSpeakingFrame>(), settle(),
+                                        std::make_shared<InterruptionFrame>(), settle(),
+                                        std::make_shared<BotStoppedSpeakingFrame>(), settle()},
                      .observers = {observer}}));
   auto find_kind = [&](SpeechEventKind kind) -> const SpeechEvent* {
     for (auto& e : events)
@@ -229,7 +229,7 @@ BOOST_AUTO_TEST_CASE(a_stretch_closing_without_an_opening_has_no_start) {
   std::vector<SpeechEvent> events;
   observer->add_event_handler("on_speech_event", [&](SpeechEvent e) { events.push_back(std::move(e)); });
   run_sync(run_test(std::make_shared<Passer>(),
-                    {.frames_to_send = {std::make_shared<BotStoppedSpeakingFrame>(), pause()}, .observers = {observer}}));
+                    {.frames_to_send = {std::make_shared<BotStoppedSpeakingFrame>(), settle()}, .observers = {observer}}));
   BOOST_REQUIRE(events.size() == 1);
   BOOST_TEST((events[0].kind == SpeechEventKind::BotSpeechStopped));
   BOOST_TEST(!events[0].started_at.has_value());
@@ -244,10 +244,10 @@ BOOST_AUTO_TEST_CASE(bot_speech_observer_reports_spoken_text_and_when_speech_end
   observer->add_event_handler("on_bot_speech_ended", [&](bool interrupted) { ended.push_back(interrupted); });
   auto sound = std::make_shared<TTSTextFrame>("[laugh]", TextType::EXPRESSION_SOUND);
   run_sync(run_test(std::make_shared<Passer>(),
-                    {.frames_to_send = {std::make_shared<TTSStartedFrame>(), pause(),
-                                        std::make_shared<TTSTextFrame>("Hello", TextType::WORD), pause(), sound, pause(),
-                                        std::make_shared<TTSTextFrame>("   ", TextType::WORD), pause(),
-                                        std::make_shared<BotStoppedSpeakingFrame>(), pause()},
+                    {.frames_to_send = {std::make_shared<TTSStartedFrame>(), settle(),
+                                        std::make_shared<TTSTextFrame>("Hello", TextType::WORD), settle(), sound, settle(),
+                                        std::make_shared<TTSTextFrame>("   ", TextType::WORD), settle(),
+                                        std::make_shared<BotStoppedSpeakingFrame>(), settle()},
                      .observers = {observer}}));
   BOOST_TEST(texts == std::vector<std::string>{"Hello"});  // no expression sound, no blank text
   BOOST_TEST(ended == std::vector<bool>{false});
@@ -262,12 +262,12 @@ BOOST_AUTO_TEST_CASE(bot_speech_observer_ends_speech_on_interruption_and_drops_t
   auto kept = std::make_shared<TTSTextFrame>("kept", TextType::WORD);
   kept->interruptible = false;
   run_sync(run_test(std::make_shared<Passer>(),
-                    {.frames_to_send = {std::make_shared<TTSTextFrame>("first", TextType::WORD), pause(),
-                                        std::make_shared<InterruptionFrame>(), pause(),
-                                        std::make_shared<TTSTextFrame>("cut off", TextType::WORD), pause(), kept, pause(),
-                                        std::make_shared<TTSStartedFrame>(), pause(),
-                                        std::make_shared<TTSTextFrame>("next", TextType::WORD), pause(),
-                                        std::make_shared<BotStoppedSpeakingFrame>(), pause()},
+                    {.frames_to_send = {std::make_shared<TTSTextFrame>("first", TextType::WORD), settle(),
+                                        std::make_shared<InterruptionFrame>(), settle(),
+                                        std::make_shared<TTSTextFrame>("cut off", TextType::WORD), settle(), kept, settle(),
+                                        std::make_shared<TTSStartedFrame>(), settle(),
+                                        std::make_shared<TTSTextFrame>("next", TextType::WORD), settle(),
+                                        std::make_shared<BotStoppedSpeakingFrame>(), settle()},
                      .observers = {observer}}));
   // "cut off" is the old reply's; uninterruptible text plays on; the next reply starts with TTSStartedFrame.
   BOOST_TEST(texts == (std::vector<std::string>{"first", "kept", "next"}));
@@ -312,7 +312,7 @@ BOOST_AUTO_TEST_CASE(service_metrics_observer_reports_latency_and_usage_records)
   auto frame = std::make_shared<MetricsFrame>(std::vector<MetricsDataPtr>{
       named(ttfb, "LLM#0", "gpt"), named(ttfa, "TTS#0"), named(ttfat, "LLM#0", "gpt"), named(processing, "LLM#0"),
       named(llm, "LLM#0", "gpt"), named(stt, "STT#0"), named(tts, "TTS#0", "voice")});
-  run_sync(run_test(std::make_shared<Passer>(), {.frames_to_send = {frame, pause()}, .observers = {observer}}));
+  run_sync(run_test(std::make_shared<Passer>(), {.frames_to_send = {frame, settle()}, .observers = {observer}}));
 
   // Processing time is not reported; the other six metrics are, in order within each stream.
   BOOST_REQUIRE(latencies.size() == 3);

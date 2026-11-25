@@ -4,6 +4,9 @@
 
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
+ClassifierUserTurnStopStrategy::ClassifierUserTurnStopStrategy(std::shared_ptr<TurnCompletionClassifier> classifier)
+    : ClassifierUserTurnStopStrategy(std::move(classifier), Options{}) {}
+
 ClassifierUserTurnStopStrategy::ClassifierUserTurnStopStrategy(std::shared_ptr<TurnCompletionClassifier> classifier,
                                                                Options options)
     : BaseUserTurnStopStrategy("ClassifierUserTurnStopStrategy"),

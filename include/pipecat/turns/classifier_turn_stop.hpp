@@ -57,7 +57,9 @@ class ClassifierUserTurnStopStrategy : public BaseUserTurnStopStrategy {
     double classification_timeout = 1.0;
   };
 
-  explicit ClassifierUserTurnStopStrategy(std::shared_ptr<TurnCompletionClassifier> classifier, Options options = {});
+  // Two constructors, not `Options options = {}`: GCC cannot default-construct a nested struct there.
+  explicit ClassifierUserTurnStopStrategy(std::shared_ptr<TurnCompletionClassifier> classifier);
+  ClassifierUserTurnStopStrategy(std::shared_ptr<TurnCompletionClassifier> classifier, Options options);
 
   bool decision_scheduled() const override { return wait_task_ != nullptr; }
   Awaitable<void> cleanup() override;
