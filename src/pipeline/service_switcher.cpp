@@ -143,9 +143,14 @@ Awaitable<void> ServiceSwitcher::push_frame(FramePtr frame, FrameDirection direc
     if (request->service == strategy_->active_service()) co_return;
   }
 
-  // Only metadata from the active service gets out: every service publishes its own on StartFrame.
+  // Metadata leaves from the active service's branch only: not the copies of another service's handed to the
+  // inactive members, nor what those publish themselves (every service does on StartFrame).
   if (auto* metadata = frame_cast<ServiceMetadataFrame>(frame)) {
-    if (metadata->service_name != strategy_->active_service()->name()) co_return;
+    if (std::ranges::find(inactive_service_metadata_, frame->id) != inactive_service_metadata_.end()) co_return;
+    bool inactive_member = std::ranges::any_of(services_, [&](const FrameProcessorPtr& s) {
+      return s.get() != strategy_->active_service() && metadata->service_name == s->name();
+    });
+    if (inactive_member) co_return;
   }
 
   // The settings copies handed to inactive services have been delivered; only the active branch's
@@ -181,6 +186,19 @@ Awaitable<void> ServiceSwitcher::process_frame(FramePtr frame, FrameDirection di
 
   co_await ParallelPipeline::process_frame(frame, direction);
   if (auto* update = frame_cast<ServiceUpdateSettingsFrame>(frame)) co_await update_inactive_services(*update, direction);
+  if (frame_cast<ServiceMetadataFrame>(frame)) co_await share_metadata(*frame, direction);
+}
+
+Awaitable<void> ServiceSwitcher::share_metadata(const Frame& frame, FrameDirection direction) {
+  // Metadata from outside: a member that reads another service's has it when it becomes active.
+  for (auto& service : services_) {
+    if (service.get() == strategy_->active_service()) continue;
+    auto copy = frame.clone();
+    copy->renew_identity();
+    inactive_service_metadata_.push_back(copy->id);
+    if (inactive_service_metadata_.size() > 64) inactive_service_metadata_.pop_front();
+    co_await service->queue_frame(copy, direction);
+  }
 }
 
 Awaitable<void> ServiceSwitcher::update_inactive_services(const ServiceUpdateSettingsFrame& frame,

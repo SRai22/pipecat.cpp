@@ -81,7 +81,8 @@ class ServiceSwitcherStrategyFailover : public ServiceSwitcherStrategyManual {
 /// reports the failure itself, so a worker judges the switcher (usable while any member is) rather than
 /// the member. Any other error travels on.
 ///
-/// Only the active service's `ServiceMetadataFrame` leaves the switcher, and a
+/// Metadata from a service outside the switcher reaches every member and travels on once, from the active one.
+/// Of the members' own `ServiceMetadataFrame`s only the active service's leaves the switcher, and a
 /// `ServiceSwitcherRequestMetadataFrame` aimed at the active service is consumed.
 class ServiceSwitcher : public ParallelPipeline {
  public:
@@ -109,6 +110,7 @@ class ServiceSwitcher : public ParallelPipeline {
   static std::vector<std::vector<FrameProcessorPtr>> make_branches(const std::vector<FrameProcessorPtr>& services,
                                                                    const std::shared_ptr<ServiceSwitcherStrategy>& strategy);
   Awaitable<void> update_inactive_services(const ServiceUpdateSettingsFrame& frame, FrameDirection direction);
+  Awaitable<void> share_metadata(const Frame& frame, FrameDirection direction);
   std::vector<FrameProcessor*> inactive_update_targets(const ServiceUpdateSettingsFrame& frame) const;
 
   std::vector<FrameProcessorPtr> services_;
@@ -119,6 +121,7 @@ class ServiceSwitcher : public ParallelPipeline {
   /// Ids of the settings updates handed to inactive services, consumed again on their way out. A
   /// small ring is enough: an update crosses its service long before the ring wraps.
   std::deque<uint64_t> inactive_service_updates_;
+  std::deque<uint64_t> inactive_service_metadata_;  ///< Ids of the metadata copies, consumed on their way out.
 };
 
 }  // namespace pipecat

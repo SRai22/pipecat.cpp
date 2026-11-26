@@ -160,6 +160,16 @@ std::vector<const ErrorFrame*> errors_in(const RunTestResult& r) {
 
 BOOST_AUTO_TEST_SUITE(service_switcher)
 
+BOOST_AUTO_TEST_CASE(outside_metadata_reaches_every_service_and_leaves_once) {
+  auto s = make_setup();
+  auto metadata = std::make_shared<STTMetadataFrame>();
+  metadata->service_name = "upstream_stt";
+  auto result = run(s, {metadata, std::make_shared<SleepFrame>(0.1)});
+  for (auto& lane : s.lanes) BOOST_TEST(lane->count<STTMetadataFrame>() == 1u);
+  auto out = std::ranges::count_if(result.down, [](const FramePtr& f) { return is<STTMetadataFrame>(f); });
+  BOOST_TEST(out == 1);
+}
+
 BOOST_AUTO_TEST_CASE(a_data_frame_reaches_only_the_active_service_and_start_reaches_all) {
   auto s = make_setup();
   auto r = run(s, {speak()});
