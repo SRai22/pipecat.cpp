@@ -1,0 +1,33 @@
+# OpenVINO Model Server for the ovms_voice_bot example, on CPU. See README.md for the GPU overrides.
+name: pipecat-ovms
+
+x-ovms: &ovms
+  image: openvino/model_server:2026.4.1-gpu
+  # Your own ids, so the models on disk belong to you.
+  user: "${OVMS_UID:-1000}:${OVMS_GID:-1000}"
+
+services:
+  # Runs once before the server: downloads missing models and writes their device settings.
+  models:
+    <<: *ovms
+    entrypoint: ["/bin/sh", "/setup-models.sh"]
+    environment:
+      LLM_MODEL: "${OVMS_LLM_MODEL:-OpenVINO/Qwen2.5-1.5B-Instruct-int4-ov}"
+      STT_MODEL: "${OVMS_STT_MODEL:-OpenVINO/whisper-base-int8-ov}"
+      LLM_DEVICE: "${LLM_DEVICE:-CPU}"
+      STT_DEVICE: "${STT_DEVICE:-CPU}"
+    volumes:
+      - "${OVMS_MODELS:-${HOME}/.cache/ovms/models}:/models"
+      - ./setup-models.sh:/setup-models.sh:ro
+
+  ovms:
+    <<: *ovms
+    command: ["--config_path", "/models/config.json", "--rest_port", "8000"]
+    depends_on:
+      models:
+        condition: service_completed_successfully
+    ports:
+      # Localhost only: the server has no authentication.
+      - "127.0.0.1:${OVMS_PORT:-8000}:8000"
+    volumes:
+      - "${OVMS_MODELS:-${HOME}/.cache/ovms/models}:/models"

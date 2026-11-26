@@ -1,0 +1,9 @@
+# Older Intel GPUs (Gen8 to Gen11), on top of docker-compose.gpu.yml: use the host's driver,
+# collected by host-gpu-driver.sh. Not a setup Intel documents or supports.
+services:
+  ovms:
+    environment:
+      OCL_ICD_VENDORS: /host-gpu/vendors
+      LD_LIBRARY_PATH: /host-gpu:/ovms/lib
+    volumes:
+      - "${OVMS_HOST_GPU:-${HOME}/.cache/ovms/host-gpu}:/host-gpu:ro"

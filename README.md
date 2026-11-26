@@ -120,7 +120,7 @@ The source tree mirrors the Python package (`src/pipecat/...`):
 | `include/pipecat/expressive`, `adapters/tts` | Expressive conversation: expression tags, policy, LLM instructions, formatter, TTS expression adapters |
 | `include/pipecat/utils/context` | Context summarization config and helpers |
 | `include/pipecat/audio` | VAD (Silero, energy), turn analyzers (Smart Turn v3), resampler, loudness, G.711 |
-| `include/pipecat/services` | `LLMService`, `STTService`, `TTSService`, OpenAI, Anthropic, Gemini, Deepgram, Cartesia, ElevenLabs |
+| `include/pipecat/services` | `LLMService`, `STTService`, `TTSService`, OpenAI (including OpenAI-compatible speech-to-text), Anthropic, Gemini, Deepgram, Cartesia, ElevenLabs |
 | `include/pipecat/transports` | Base input/output transports, WebSocket server / client / session, local audio, SmallWebRTC (connection, request handler, HTTP signalling, transport) |
 | `include/pipecat/serializers` | Protobuf (pipecat clients), Twilio |
 | `include/pipecat/utils` | asyncio-style runtime, logging, HTTP/WebSocket clients |
@@ -187,6 +187,9 @@ Python Pipecat uses.
 
 - `examples/local_voice_bot`: ElevenLabs STT -> Gemini -> ElevenLabs TTS on the local microphone
   and speakers. Needs `ELEVENLABS_API_KEY`, `GEMINI_API_KEY`. Use headphones.
+
+- `examples/ovms_voice_bot` (needs `-DPIPECAT_WITH_WEBRTC=ON`): a browser over WebRTC, with Whisper and the LLM on
+  OpenVINO Model Server (Docker Compose, CPU or Intel GPU) and ElevenLabs TTS. See [its README](examples/ovms_voice_bot/README.md).
 
 - `examples/smallwebrtc_voice_bot` (needs `-DPIPECAT_WITH_WEBRTC=ON`): the same bot as `websocket_voice_bot` served to a
   browser over WebRTC on port 7860; `--echo` needs no API keys. `test.html` next to it is a browser check for

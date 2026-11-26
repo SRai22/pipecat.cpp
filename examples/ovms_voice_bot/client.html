@@ -1,0 +1,52 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>ovms_voice_bot</title>
+<body style="font:16px sans-serif">
+<h1>ovms_voice_bot</h1>
+<button id=go style="font-size:20px;padding:10px">Connect</button>
+<p id=status role=status>not connected</p>
+<audio id=bot autoplay></audio>
+<script>
+const go = document.getElementById('go');
+const say = m => { document.getElementById('status').textContent = m; };
+let pc, mic;
+function hangUp(message) {
+  mic?.getTracks().forEach(t => t.stop());
+  pc?.close();
+  pc = mic = null;
+  go.textContent = 'Connect';
+  say(message);
+}
+go.onclick = async () => {
+  if (pc) return hangUp('not connected');
+  go.textContent = 'Disconnect';
+  try {
+    // The browser's echo cancellation is what stops the bot hearing itself.
+    mic = await navigator.mediaDevices.getUserMedia(
+        {audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
+    say('connecting');
+    pc = new RTCPeerConnection();
+    pc.addTrack(mic.getAudioTracks()[0], mic);
+    pc.createDataChannel('pipecat');
+    pc.ontrack = e => { document.getElementById('bot').srcObject = e.streams[0] || new MediaStream([e.track]); };
+    pc.onconnectionstatechange = () => {
+      if (!pc) return;
+      if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) hangUp('connection ' + pc.connectionState);
+      else say(pc.connectionState);
+    };
+    await pc.setLocalDescription(await pc.createOffer());
+    // The offer is sent once, with all candidates in it.
+    await new Promise(done => {
+      if (pc.iceGatheringState === 'complete') return done();
+      pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && done();
+      setTimeout(done, 3000);
+    });
+    const reply = await fetch('http://localhost:7860/api/offer', {method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({sdp: pc.localDescription.sdp, type: pc.localDescription.type})});
+    if (!reply.ok) throw new Error('the bot answered ' + reply.status);
+    const answer = await reply.json();
+    await pc.setRemoteDescription({type: answer.type, sdp: answer.sdp});
+  } catch (e) {
+    hangUp(String(e));
+  }
+};
+</script>

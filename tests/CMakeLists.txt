@@ -30,6 +30,7 @@ add_executable(pipecat_tests
   test_loopback_transport.cpp
   test_multipart.cpp
   test_network.cpp
+  test_openai_stt.cpp
   test_pipeline.cpp
   test_rtvi.cpp
   test_segmented_stt.cpp

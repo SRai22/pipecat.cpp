@@ -1,0 +1,10 @@
+# Intel GPU: the LLM runs on it. Needs a GPU the image's driver supports (Gen12 or newer).
+services:
+  models:
+    environment:
+      LLM_DEVICE: "${LLM_DEVICE:-GPU}"
+  ovms:
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "${RENDER_GID:?set RENDER_GID, see README.md}"
