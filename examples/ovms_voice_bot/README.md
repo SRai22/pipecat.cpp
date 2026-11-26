@@ -1,19 +1,19 @@
 # ovms_voice_bot
 
-A voice bot you talk to from your browser over WebRTC, with speech-to-text and the LLM running locally on
+A voice bot you talk to from your browser over WebRTC, with speech-to-text, the LLM and text-to-speech all running
+locally on
 [OpenVINO Model Server](https://docs.openvino.ai/2026/model-server/ovms_docs_clients_genai.html) (OVMS):
 
 ```
-browser -> Silero VAD -> Whisper (OVMS) -> LLM (OVMS) -> ElevenLabs TTS -> browser
+browser -> Silero VAD -> Whisper (OVMS) -> LLM (OVMS) -> Kokoro (OVMS) -> browser
 ```
 
-Text-to-speech still uses ElevenLabs, so the bot is not fully offline and the reply text leaves your machine.
+No API keys. Once the image and models are downloaded, no audio or text is sent to a cloud service.
 
 ## You need
 
 - Linux with Docker and Docker Compose v2
-- About 1.1 GB of disk for the server image and 1 GB for the models (both Apache-2.0)
-- An `ELEVENLABS_API_KEY`
+- About 1.1 GB of disk for the server image and 1.2 GB for the models (Apache-2.0)
 - A browser, and Python 3 to serve the client page. The browser cancels echo, so speakers work
 - The pipecat.cpp build dependencies (see the top-level README)
 
@@ -33,12 +33,12 @@ export OVMS_UID=$(id -u) OVMS_GID=$(id -g)
 docker compose up
 ```
 
-The first start downloads the models. The server is ready when `curl localhost:8000/v3/models` lists both.
+The first start downloads the models. The server is ready when `curl localhost:8000/v3/models` lists all three.
 It listens on localhost only and has no authentication. Stop it with `Ctrl+C`, then `docker compose down`.
 
 ### Intel GPU
 
-The LLM runs on the GPU and Whisper stays on the CPU.
+The LLM runs on the GPU; Whisper and Kokoro stay on the CPU.
 
 ```bash
 export RENDER_GID=$(stat -c %g /dev/dri/renderD128)
@@ -79,10 +79,6 @@ cmake --build build -j --target example_ovms_voice_bot
 ```
 
 ```bash
-export ELEVENLABS_API_KEY=your-key
-```
-
-```bash
 ./build/examples/example_ovms_voice_bot
 ```
 
@@ -102,12 +98,12 @@ are done.
 
 | Variable | Default | Used by |
 |---|---|---|
-| `ELEVENLABS_API_KEY` | none | bot |
-| `ELEVENLABS_VOICE_ID` | `21m00Tcm4TlvDq8ikWAM` | bot |
 | `OVMS_BASE_URL` | `http://localhost:8000/v3` | bot |
 | `OVMS_LLM_MODEL` | `OpenVINO/Qwen2.5-1.5B-Instruct-int4-ov` | bot and compose |
 | `OVMS_STT_MODEL` | `OpenVINO/whisper-base-int8-ov` | bot and compose |
-| `LLM_DEVICE`, `STT_DEVICE` | `CPU` (`LLM_DEVICE` is `GPU` with the GPU file) | compose |
+| `OVMS_TTS_MODEL` | `OpenVINO/Kokoro-82M-int8-ov` | bot and compose (a Kokoro model) |
+| `OVMS_TTS_VOICE` | `af_heart` | bot (any file name in the model's `voices/`) |
+| `LLM_DEVICE`, `STT_DEVICE`, `TTS_DEVICE` | `CPU` (`LLM_DEVICE` is `GPU` with the GPU file) | compose |
 | `OVMS_PORT` | `8000` (change `OVMS_BASE_URL` with it) | compose |
 | `OVMS_MODELS` | `~/.cache/ovms/models` | compose |
 | `OVMS_HOST_GPU` | `~/.cache/ovms/host-gpu` | compose, `host-gpu-driver.sh` |
@@ -122,16 +118,19 @@ One machine (i7-8550U with UHD 620), a 1.4 s clip and short prompts; not a bench
 |---|---|---|
 | Transcription | 0.6 to 0.9 s | not moved to the GPU |
 | LLM first token | 1.0 to 1.4 s | about 0.7 s |
-| Server memory | 1.4 GiB | 3.7 GiB |
+| Server memory, without Kokoro | 1.4 GiB | 3.7 GiB |
+
+Kokoro on the CPU returns a sentence only once all of it is synthesized: 1.2 s for "Hello.", 1.7 s for a 2.3 s
+sentence and 3.4 s for a 4.4 s one. With all three models loaded and the LLM on the GPU, the server used 5.0 GiB.
+Kokoro on the GPU has not been tried. Its phonemizer, espeak-ng (GPL-3.0), ships inside the server image;
+pipecat.cpp talks to it over HTTP and does not link it.
 
 Longer utterances and chat histories have not been measured.
 
 ## Tested
 
-The compose setups were run on Ubuntu 24.04 on CPU and with the older-GPU files, with one chat request and one
-transcription each. The client page was connected to the bot with a recording in place of the microphone: the
-speech was transcribed and the LLM's reply reached text-to-speech. A spoken conversation in a browser also worked,
-without the bot hearing itself. Not yet tested: the GPU file on a Gen12 or newer GPU.
+The compose setups were run on Ubuntu 24.04 on CPU and with the older-GPU files. A spoken conversation in a browser
+worked with all three models served locally. Not yet tested: the GPU file on a Gen12 or newer GPU.
 
 ## Troubleshooting
 

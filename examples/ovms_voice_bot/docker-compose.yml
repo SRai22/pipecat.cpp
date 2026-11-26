@@ -14,8 +14,10 @@ services:
     environment:
       LLM_MODEL: "${OVMS_LLM_MODEL:-OpenVINO/Qwen2.5-1.5B-Instruct-int4-ov}"
       STT_MODEL: "${OVMS_STT_MODEL:-OpenVINO/whisper-base-int8-ov}"
+      TTS_MODEL: "${OVMS_TTS_MODEL:-OpenVINO/Kokoro-82M-int8-ov}"
       LLM_DEVICE: "${LLM_DEVICE:-CPU}"
       STT_DEVICE: "${STT_DEVICE:-CPU}"
+      TTS_DEVICE: "${TTS_DEVICE:-CPU}"
     volumes:
       - "${OVMS_MODELS:-${HOME}/.cache/ovms/models}:/models"
       - ./setup-models.sh:/setup-models.sh:ro

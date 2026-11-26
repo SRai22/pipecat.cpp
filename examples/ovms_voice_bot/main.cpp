@@ -1,8 +1,7 @@
-// A voice bot a browser talks to over WebRTC, with speech-to-text and the LLM served by OpenVINO Model
-// Server: browser -> Whisper (OVMS) -> LLM (OVMS) -> ElevenLabs TTS -> browser. The browser cancels the echo.
+// A voice bot a browser talks to over WebRTC, with every model served locally by OpenVINO Model Server:
+// browser -> Whisper -> LLM -> Kokoro -> browser. The browser cancels the echo.
 //
-// Environment: ELEVENLABS_API_KEY, and optionally OVMS_BASE_URL, OVMS_STT_MODEL, OVMS_LLM_MODEL,
-// ELEVENLABS_VOICE_ID. README.md here starts the server and opens client.html.
+// Environment, all optional: OVMS_BASE_URL, OVMS_STT_MODEL, OVMS_LLM_MODEL, OVMS_TTS_MODEL, OVMS_TTS_VOICE. README.md here starts the server and opens client.html.
 // Needs a build with -DPIPECAT_WITH_WEBRTC=ON.
 
 #include <cstdlib>
@@ -13,9 +12,9 @@
 #include "pipecat/pipeline/worker.hpp"
 #include "pipecat/processors/aggregators/llm_response_universal.hpp"
 #include "pipecat/processors/audio/vad_processor.hpp"
-#include "pipecat/services/elevenlabs/tts.hpp"
 #include "pipecat/services/openai/llm.hpp"
 #include "pipecat/services/openai/stt.hpp"
+#include "pipecat/services/openai/tts.hpp"
 #include "pipecat/transports/smallwebrtc/http_server.hpp"
 #include "pipecat/transports/smallwebrtc/transport.hpp"
 #include "pipecat/workers/runner.hpp"
@@ -46,8 +45,10 @@ Awaitable<void> run_session(std::shared_ptr<SmallWebRTCConnection> connection) {
       .model = env("OVMS_LLM_MODEL", "OpenVINO/Qwen2.5-1.5B-Instruct-int4-ov"),
       .llm = {.system_instruction = "You are a helpful assistant in a voice conversation. Keep your answers short "
                                     "and don't use special characters, since they will be spoken."}});
-  auto tts = std::make_shared<ElevenLabsTTSService>(ElevenLabsTTSOptions{
-      .api_key = env("ELEVENLABS_API_KEY"), .voice_id = env("ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM")});
+  auto tts = std::make_shared<OpenAITTSService>(OpenAITTSOptions{
+      .base_url = base_url,
+      .model = env("OVMS_TTS_MODEL", "OpenVINO/Kokoro-82M-int8-ov"),
+      .voice = env("OVMS_TTS_VOICE", "af_heart")});
 
   auto context = std::make_shared<LLMContext>();
   LLMContextAggregatorPair aggregators(context);
@@ -83,7 +84,7 @@ Awaitable<void> serve() {
         asio::co_spawn(ex, run_session(std::move(connection)), asio::detached);
         co_return;
       },
-      "127.0.0.1", 7860);  // localhost only: anyone who connects spends your ElevenLabs credit
+      "127.0.0.1", 7860);  // localhost only: there is no authentication
   std::cout << "Waiting for a client on http://localhost:7860 (open client.html, see README.md)" << std::endl;
   co_await server.run();
 }

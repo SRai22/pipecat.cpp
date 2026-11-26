@@ -1,4 +1,4 @@
-# Intel GPU: the LLM runs on it. Needs a GPU the image's driver supports (Gen12 or newer).
+# Intel GPU: the LLM runs on it (Whisper and Kokoro stay on the CPU). Needs a GPU the image's driver supports (Gen12 or newer).
 services:
   models:
     environment:

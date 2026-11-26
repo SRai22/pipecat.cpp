@@ -22,7 +22,8 @@ struct OpenAITTSOptions {
   TTSServiceOptions tts;
 };
 
-/// Streams `{base_url}/audio/speech` as raw PCM into the audio context.
+/// Streams `{base_url}/audio/speech` as raw PCM into the audio context. A server that answers with a WAV
+/// instead (mono, 16-bit or 32-bit float) is converted once the response is complete.
 class OpenAITTSService : public TTSService {
  public:
   explicit OpenAITTSService(OpenAITTSOptions options);

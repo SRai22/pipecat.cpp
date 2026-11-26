@@ -17,3 +17,4 @@ setup() {  # model task device [task options...]
 rm -f /models/config.json  # serve only the models chosen now
 setup "$LLM_MODEL" text_generation "$LLM_DEVICE" --cache_size 2
 setup "$STT_MODEL" speech2text "$STT_DEVICE"
+setup "$TTS_MODEL" text2speech "$TTS_DEVICE" --model_type kokoro
