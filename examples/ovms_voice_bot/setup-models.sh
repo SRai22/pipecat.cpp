@@ -15,6 +15,7 @@ setup() {  # model task device [task options...]
 }
 
 rm -f /models/config.json  # serve only the models chosen now
-setup "$LLM_MODEL" text_generation "$LLM_DEVICE" --cache_size 2
+# "none": the LLM is served elsewhere (the bot's LLM_BASE_URL).
+[ "$LLM_MODEL" = none ] || setup "$LLM_MODEL" text_generation "$LLM_DEVICE" --cache_size 2
 setup "$STT_MODEL" speech2text "$STT_DEVICE"
 setup "$TTS_MODEL" text2speech "$TTS_DEVICE" --model_type kokoro

@@ -94,12 +94,56 @@ Open <http://localhost:8080/client.html>, click **Connect** and allow the microp
 The bot listens on localhost port 7860 only. It has no authentication and accepts any web origin, so stop it when you
 are done.
 
+## Use llama.cpp for the LLM
+
+The bot can take its replies from llama.cpp's `llama-server` instead, which runs as its own process. Whisper and
+Kokoro stay on OVMS. Build the server (CPU, without its web page) and get a model; this was run with llama.cpp v1.1.0
+and takes about 300 MB of disk plus 1.1 GB for the model (Apache-2.0):
+
+```bash
+git clone --depth 1 --branch v1.1.0 https://github.com/ggml-org/llama.cpp ~/llama.cpp
+```
+
+```bash
+cmake -S ~/llama.cpp -B ~/llama.cpp/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF
+```
+
+```bash
+cmake --build ~/llama.cpp/build -j --target llama-server
+```
+
+```bash
+curl -L -o ~/llama.cpp/qwen2.5-1.5b-instruct-q4_k_m.gguf https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf
+```
+
+```bash
+~/llama.cpp/build/bin/llama-server -m ~/llama.cpp/qwen2.5-1.5b-instruct-q4_k_m.gguf --host 127.0.0.1 --port 8001 -c 4096 --jinja
+```
+
+Stop OVMS (`Ctrl+C`) and start it again without its LLM. Whisper and Kokoro run on the CPU, so the plain compose
+file is enough, whatever your GPU:
+
+```bash
+OVMS_LLM_MODEL=none docker compose up
+```
+
+Then start the bot with:
+
+```bash
+LLM_BASE_URL=http://localhost:8001/v1 ./build/examples/example_ovms_voice_bot
+```
+
+`llama-server` serves the one model it was started with, whatever name the bot sends. Streaming replies, a tool call, interruption and one-shot requests worked through
+`OpenAILLMService`; on the machine above the first token came after 0.4 to 0.8 s on the CPU, and the server used
+1.8 GiB. A spoken conversation in a browser worked with this setup.
+
 ## Settings
 
 | Variable | Default | Used by |
 |---|---|---|
 | `OVMS_BASE_URL` | `http://localhost:8000/v3` | bot |
-| `OVMS_LLM_MODEL` | `OpenVINO/Qwen2.5-1.5B-Instruct-int4-ov` | bot and compose |
+| `LLM_BASE_URL` | `OVMS_BASE_URL` | bot (LLM only) |
+| `OVMS_LLM_MODEL` | `OpenVINO/Qwen2.5-1.5B-Instruct-int4-ov` | bot and compose (`none`: compose serves no LLM) |
 | `OVMS_STT_MODEL` | `OpenVINO/whisper-base-int8-ov` | bot and compose |
 | `OVMS_TTS_MODEL` | `OpenVINO/Kokoro-82M-int8-ov` | bot and compose (a Kokoro model) |
 | `OVMS_TTS_VOICE` | `af_heart` | bot (any file name in the model's `voices/`) |

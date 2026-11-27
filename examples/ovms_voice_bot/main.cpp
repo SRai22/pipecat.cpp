@@ -1,7 +1,7 @@
 // A voice bot a browser talks to over WebRTC, with every model served locally by OpenVINO Model Server:
 // browser -> Whisper -> LLM -> Kokoro -> browser. The browser cancels the echo.
 //
-// Environment, all optional: OVMS_BASE_URL, OVMS_STT_MODEL, OVMS_LLM_MODEL, OVMS_TTS_MODEL, OVMS_TTS_VOICE. README.md here starts the server and opens client.html.
+// Environment, all optional: OVMS_BASE_URL, LLM_BASE_URL (another server for the LLM alone), OVMS_STT_MODEL, OVMS_LLM_MODEL, OVMS_TTS_MODEL, OVMS_TTS_VOICE. README.md here starts the server and opens client.html.
 // Needs a build with -DPIPECAT_WITH_WEBRTC=ON.
 
 #include <cstdlib>
@@ -41,7 +41,7 @@ Awaitable<void> run_session(std::shared_ptr<SmallWebRTCConnection> connection) {
   auto stt = std::make_shared<OpenAISTTService>(OpenAISTTOptions{
       .base_url = base_url, .model = env("OVMS_STT_MODEL", "OpenVINO/whisper-base-int8-ov"), .language = "en"});
   auto llm = std::make_shared<OpenAILLMService>(OpenAILLMOptions{
-      .base_url = base_url,
+      .base_url = env("LLM_BASE_URL", base_url.c_str()),
       .model = env("OVMS_LLM_MODEL", "OpenVINO/Qwen2.5-1.5B-Instruct-int4-ov"),
       .llm = {.system_instruction = "You are a helpful assistant in a voice conversation. Keep your answers short "
                                     "and don't use special characters, since they will be spoken."}});
