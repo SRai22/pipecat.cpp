@@ -49,7 +49,8 @@ Awaitable<void> VideoCaptureProcessor::process_frame(FramePtr frame, FrameDirect
     if (capture_) {
       sampler_.add_request(request);
     } else {
-      co_await answer_requests({request}, "No " + options_.video_source + " video is being captured.");
+      std::vector<std::shared_ptr<UserImageRequestFrame>> one{request};  // GCC 13 crashes on {request} here
+      co_await answer_requests(std::move(one), "No " + options_.video_source + " video is being captured.");
     }
   } else if (is<EndFrame>(frame) || is<CancelFrame>(frame)) {
     co_await stop_capture();

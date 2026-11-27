@@ -36,4 +36,11 @@ if(PIPECAT_WITH_WEBRTC)
     target_link_libraries(example_llamacpp_voice_bot PRIVATE pipecat::pipecat)
     pipecat_copy_runtime_dlls(example_llamacpp_voice_bot)
   endif()
+
+  # A camera (OpenCV), whisper.cpp in-process and a vision model on llama-server.
+  if(PIPECAT_WITH_OPENCV AND PIPECAT_WITH_WHISPER)
+    add_executable(example_vision_voice_bot ${CMAKE_CURRENT_SOURCE_DIR}/vision_voice_bot/main.cpp)
+    target_link_libraries(example_vision_voice_bot PRIVATE pipecat::pipecat)
+    pipecat_copy_runtime_dlls(example_vision_voice_bot)
+  endif()
 endif()
