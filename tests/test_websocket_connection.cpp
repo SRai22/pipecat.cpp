@@ -667,6 +667,25 @@ BOOST_AUTO_TEST_CASE(a_disconnect_from_a_server_that_does_not_answer_the_close_l
   }());
 }
 
+// Beast cancels the pending read when a write fails; that must not read as the receive task being cancelled.
+BOOST_AUTO_TEST_CASE(a_send_the_server_cuts_off_is_followed_by_a_reconnect) {
+  run_sync([]() -> Awaitable<void> {
+    auto options = Rig::fast_options();
+    options.send_timeout = std::nullopt;  // the failure must come from the socket, not from a timeout
+    SocketRig rig(co_await asio::this_coro::executor, options);
+    co_await rig.make();
+    co_await rig.conn->connect();
+    BOOST_TEST(co_await rig.wait_connections(1));
+    try {
+      // Over the mock server's 16 MB message limit, so it closes while the client is still writing.
+      co_await rig.conn->send_binary(std::string(64u * 1024 * 1024, 'x'));
+    } catch (const std::exception&) {
+    }
+    BOOST_TEST(co_await rig.wait_connections(2));
+    co_await rig.conn->disconnect();
+  }());
+}
+
 BOOST_AUTO_TEST_CASE(an_abort_during_a_keepalive_send_reconnects_without_a_crash) {
   run_sync([]() -> Awaitable<void> {
     auto options = Rig::fast_options();
@@ -684,7 +703,8 @@ BOOST_AUTO_TEST_CASE(an_abort_during_a_keepalive_send_reconnects_without_a_crash
     conn_ptr = rig.conn.get();
     co_await rig.conn->connect();
     BOOST_TEST(co_await rig.wait_connections(1));
-    BOOST_TEST(co_await wait_until([&] { return ticks >= 1; }));
+    // A second tick means the first send was aborted. Reading sooner, the server may reject its size instead.
+    BOOST_TEST(co_await wait_until([&] { return ticks >= 2; }));
     rig.server.stall_reads(false);
     BOOST_TEST(co_await rig.wait_connections(2));
     co_await rig.conn->disconnect();

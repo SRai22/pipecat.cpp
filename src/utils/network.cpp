@@ -359,7 +359,7 @@ class WebsocketClientImpl : public WebsocketClient {
       error = std::current_exception();
     }
     write_lock_.unlock();
-    if (error) rethrow(error);
+    if (error) rethrow(error, co_await task_cancelled());
   }
 
   Awaitable<void> send_binary(std::string data) override {
@@ -372,7 +372,7 @@ class WebsocketClientImpl : public WebsocketClient {
       error = std::current_exception();
     }
     write_lock_.unlock();
-    if (error) rethrow(error);
+    if (error) rethrow(error, co_await task_cancelled());
   }
 
   Awaitable<WebsocketMessage> receive() override {
@@ -383,7 +383,7 @@ class WebsocketClientImpl : public WebsocketClient {
     } catch (...) {
       error = std::current_exception();
     }
-    if (error) rethrow(error);
+    if (error) rethrow(error, co_await task_cancelled());
     co_return WebsocketMessage{!ws_.got_text(), beast::buffers_to_string(buffer.data())};
   }
 
@@ -404,13 +404,21 @@ class WebsocketClientImpl : public WebsocketClient {
   bool is_open() const override { return !aborted_ && ws_.is_open(); }
 
  private:
-  // An abort surfaces as operation_aborted, which callers would read as their own cancellation.
-  [[noreturn]] void rethrow(std::exception_ptr e) {
+  static Awaitable<bool> task_cancelled() {
+    asio::cancellation_state state = co_await asio::this_coro::cancellation_state;
+    co_return state.cancelled() != asio::cancellation_type::none;
+  }
+
+  // An abort surfaces as operation_aborted, which callers would read as their own cancellation. So does a
+  // failure of the other direction: when a write fails, Beast cancels the pending read, and the reverse.
+  [[noreturn]] void rethrow(std::exception_ptr e, bool was_cancelled) {
     if (aborted_) throw ConnectionError("WebSocket connection aborted");
     try {
       std::rethrow_exception(e);
     } catch (const boost::system::system_error& se) {
       if (se.code() == websocket::error::closed) throw WebsocketClosed("WebSocket closed by the peer");
+      if (se.code() == asio::error::operation_aborted && !was_cancelled)
+        throw ConnectionError("WebSocket connection failed");
       throw;
     }
   }
