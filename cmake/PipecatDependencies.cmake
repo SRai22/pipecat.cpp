@@ -186,6 +186,8 @@ if(PIPECAT_WITH_WEBRTC)
   target_compile_definitions(pipecat_deps INTERFACE PIPECAT_WITH_WEBRTC)
 endif()
 
+include(PipecatGgml)
+
 # Copies runtime DLLs next to an executable (Windows has no rpath).
 function(pipecat_copy_runtime_dlls target)
   if(NOT WIN32)

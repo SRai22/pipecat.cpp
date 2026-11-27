@@ -137,6 +137,10 @@ LLM_BASE_URL=http://localhost:8001/v1 ./build/examples/example_ovms_voice_bot
 `OpenAILLMService`; on the machine above the first token came after 0.4 to 0.8 s on the CPU, and the server used
 1.8 GiB. A spoken conversation in a browser worked with this setup.
 
+## Run Whisper and the LLM inside the bot
+
+That is a separate example: [llamacpp_voice_bot](../llamacpp_voice_bot/README.md).
+
 ## Settings
 
 | Variable | Default | Used by |
@@ -144,7 +148,7 @@ LLM_BASE_URL=http://localhost:8001/v1 ./build/examples/example_ovms_voice_bot
 | `OVMS_BASE_URL` | `http://localhost:8000/v3` | bot |
 | `LLM_BASE_URL` | `OVMS_BASE_URL` | bot (LLM only) |
 | `OVMS_LLM_MODEL` | `OpenVINO/Qwen2.5-1.5B-Instruct-int4-ov` | bot and compose (`none`: compose serves no LLM) |
-| `OVMS_STT_MODEL` | `OpenVINO/whisper-base-int8-ov` | bot and compose |
+| `OVMS_STT_MODEL` | `OpenVINO/whisper-base-int8-ov` | bot and compose (`none`: compose serves no speech-to-text) |
 | `OVMS_TTS_MODEL` | `OpenVINO/Kokoro-82M-int8-ov` | bot and compose (a Kokoro model) |
 | `OVMS_TTS_VOICE` | `af_heart` | bot (any file name in the model's `voices/`) |
 | `LLM_DEVICE`, `STT_DEVICE`, `TTS_DEVICE` | `CPU` (`LLM_DEVICE` is `GPU` with the GPU file) | compose |

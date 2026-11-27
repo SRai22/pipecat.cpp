@@ -43,6 +43,15 @@ The WebRTC transport (SmallWebRTC) is opt-in with `-DPIPECAT_WITH_WEBRTC=ON`. It
 [libopus](https://github.com/xiph/opus), both static, so the first build takes a few minutes longer. As with OpenCV,
 an installed package does not carry them: link them in the consuming project. See "WebRTC" below.
 
+Models can also run inside the process, opt-in and off by default: `-DPIPECAT_WITH_LLAMA=ON` adds
+`LlamaCppLLMService` ([llama.cpp](https://github.com/ggml-org/llama.cpp), GGUF chat models, tool calls) and
+`-DPIPECAT_WITH_WHISPER=ON` adds `WhisperCppSTTService` ([whisper.cpp](https://github.com/ggml-org/whisper.cpp)).
+Both are fetched (MIT), built static and share one copy of ggml. Build them as `Release`: in a Debug build models run
+many times slower. They are CPU builds tuned to the building machine (ggml's `GGML_NATIVE`); turn that off for a binary
+meant for other machines. GPU backends and OpenVINO have not been tried. Their tests need model files and are skipped
+without them (see `tests/test_llamacpp_llm.cpp` and `tests/test_whispercpp_stt.cpp`). An installed package does not
+carry them.
+
 Run the tests:
 
 ```bash
@@ -120,7 +129,7 @@ The source tree mirrors the Python package (`src/pipecat/...`):
 | `include/pipecat/expressive`, `adapters/tts` | Expressive conversation: expression tags, policy, LLM instructions, formatter, TTS expression adapters |
 | `include/pipecat/utils/context` | Context summarization config and helpers |
 | `include/pipecat/audio` | VAD (Silero, energy), turn analyzers (Smart Turn v3), resampler, loudness, G.711 |
-| `include/pipecat/services` | `LLMService`, `STTService`, `TTSService`, OpenAI (including OpenAI-compatible speech-to-text), Anthropic, Gemini, Deepgram, Cartesia, ElevenLabs |
+| `include/pipecat/services` | `LLMService`, `STTService`, `TTSService`, OpenAI (including OpenAI-compatible speech-to-text), Anthropic, Gemini, Deepgram, Cartesia, ElevenLabs; llama.cpp and whisper.cpp in-process (opt-in) |
 | `include/pipecat/transports` | Base input/output transports, WebSocket server / client / session, local audio, SmallWebRTC (connection, request handler, HTTP signalling, transport) |
 | `include/pipecat/serializers` | Protobuf (pipecat clients), Twilio |
 | `include/pipecat/utils` | asyncio-style runtime, logging, HTTP/WebSocket clients |
@@ -191,6 +200,8 @@ Python Pipecat uses.
 - `examples/ovms_voice_bot` (needs `-DPIPECAT_WITH_WEBRTC=ON`): a browser over WebRTC, with Whisper, the LLM and Kokoro on OpenVINO Model Server
   (Docker Compose, CPU or Intel GPU); no API keys. See [its README](examples/ovms_voice_bot/README.md).
 
+- `examples/llamacpp_voice_bot` (needs the WebRTC, llama.cpp and whisper.cpp flags): a browser over WebRTC, with
+  whisper.cpp and llama.cpp inside the bot and Kokoro from a server. See [its README](examples/llamacpp_voice_bot/README.md).
 - `examples/smallwebrtc_voice_bot` (needs `-DPIPECAT_WITH_WEBRTC=ON`): the same bot as `websocket_voice_bot` served to a
   browser over WebRTC on port 7860; `--echo` needs no API keys. `test.html` next to it is a browser check for
   `--echo`: serve the folder (`python3 -m http.server 8000`), open `/test.html` and click Start test.

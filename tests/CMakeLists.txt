@@ -50,6 +50,14 @@ add_executable(pipecat_tests
   test_websocket_services.cpp
 )
 target_link_libraries(pipecat_tests PRIVATE pipecat::pipecat pipecat_testing)
+# Need model files at run time, so they are skipped without them (see the file).
+if(PIPECAT_WITH_LLAMA)
+  target_sources(pipecat_tests PRIVATE test_llamacpp_llm.cpp)
+endif()
+if(PIPECAT_WITH_WHISPER)
+  target_sources(pipecat_tests PRIVATE test_whispercpp_stt.cpp)
+endif()
+
 if(PIPECAT_WITH_WEBRTC)
   target_sources(pipecat_tests PRIVATE test_smallwebrtc.cpp)
 endif()
