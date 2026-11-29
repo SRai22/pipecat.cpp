@@ -98,8 +98,10 @@ A frame type of your own declared with `PIPECAT_FRAME(MyFrame)` needs `PIPECAT_F
 `.cpp` (likewise `PIPECAT_BUS_MESSAGE` / `PIPECAT_BUS_MESSAGE_DEFINE`). For a frame that never leaves one
 module, use `PIPECAT_FRAME_INLINE(MyFrame)` instead.
 
-Model files (`silero_vad.onnx`, `smart-turn-v3.2-cpu.onnx`) are found, in order, in `$PIPECAT_DATA_DIR`,
-`<exe dir>/../share/pipecat`, `<exe dir>/data`, then the source tree's `data/`. Pass
+The model files (see [data/README.md](data/README.md)) are downloaded from Hugging Face when CMake configures
+the build, into `<build dir>/models`; for an offline build, fill a directory beforehand and pass
+`-DPIPECAT_MODELS_DIR=<dir>`. They are found at run time, in order, in `$PIPECAT_DATA_DIR`,
+`<exe dir>/../share/pipecat`, `<exe dir>/data`, then the build's `models/`. Pass
 `-DPIPECAT_EMBED_SOURCE_DATA_DIR=OFF` when packaging so no source path is compiled in.
 
 ## Dependencies

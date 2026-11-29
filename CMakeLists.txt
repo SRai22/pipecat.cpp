@@ -14,12 +14,15 @@ option(PIPECAT_BUILD_EXAMPLES "Build the examples" ON)
 # Static by default. There is no ABI promise before 1.0: a shared build must be consumed with the same
 # compiler, standard library and Boost version it was built with.
 option(PIPECAT_BUILD_SHARED "Build pipecat as a shared library" OFF)
-# Falls back to the source tree's data/ when no installed copy is found, so build-tree binaries find the
-# models. Turn OFF when packaging so no build path ends up in the binary.
-option(PIPECAT_EMBED_SOURCE_DATA_DIR "Embed the source data/ path as a last-resort model location" ON)
+# Falls back to the build's downloaded models when no installed copy is found, so build-tree binaries find
+# them. Turn OFF when packaging so no build path ends up in the binary.
+option(PIPECAT_EMBED_SOURCE_DATA_DIR "Embed the downloaded models path as a last-resort model location" ON)
 
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 include(PipecatDependencies)
+if(PIPECAT_WITH_ONNXRUNTIME)
+  include(PipecatModels)
+endif()
 
 math(EXPR _boost_major "${PIPECAT_BOOST_VERSION} / 100000")
 math(EXPR _boost_minor "${PIPECAT_BOOST_VERSION} / 100 % 1000")
@@ -110,9 +113,9 @@ add_subdirectory(src)
 target_precompile_headers(pipecat PRIVATE
   include/pipecat/frames/frames.hpp include/pipecat/utils/asyncio.hpp)
 
-if(PIPECAT_EMBED_SOURCE_DATA_DIR)
+if(PIPECAT_EMBED_SOURCE_DATA_DIR AND PIPECAT_WITH_ONNXRUNTIME)
   target_compile_definitions(pipecat PRIVATE
-    PIPECAT_EMBED_SOURCE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+    PIPECAT_EMBED_SOURCE_DATA_DIR="${PIPECAT_MODELS_DIR}")
 endif()
 
 if(MSVC)
@@ -155,7 +158,11 @@ install(TARGETS ${_pipecat_targets} EXPORT pipecatTargets
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES ${PIPECAT_GENERATED_INCLUDE_DIR}/pipecat/version.hpp ${PIPECAT_GENERATED_INCLUDE_DIR}/pipecat/export.hpp
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/pipecat)
-install(DIRECTORY data/ DESTINATION ${CMAKE_INSTALL_DATADIR}/pipecat)
+if(PIPECAT_WITH_ONNXRUNTIME)
+  get_property(_pipecat_models GLOBAL PROPERTY PIPECAT_MODEL_FILES)
+  # data/README.md carries the models' attribution.
+  install(FILES ${_pipecat_models} data/README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/pipecat)
+endif()
 if(PIPECAT_PREBUILT_DEPS)
   # Pasted into pipecatConfig.cmake as a quoted literal, where backslashes would be escapes.
   file(TO_CMAKE_PATH "${PIPECAT_THIRDPARTY_DIR}" PIPECAT_THIRDPARTY_DIR_NORMALIZED)
