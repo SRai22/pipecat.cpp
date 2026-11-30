@@ -8,4 +8,4 @@ The model files are not kept here. `cmake/PipecatModels.cmake` downloads them fr
 - `smart-turn-v3.2-cpu.onnx`: Smart Turn v3.2 end-of-turn model (BSD 2-Clause,
   https://huggingface.co/pipecat-ai/smart-turn-v3). Used by `LocalSmartTurnAnalyzerV3`.
 - `backchannel-fp32.onnx`, `backchannel-model.json`: backchannel detector (BSD 2-Clause,
-  https://huggingface.co/pipecat-ai/backchannel-detector). Not used by the library yet.
+  https://huggingface.co/pipecat-ai/backchannel-detector). Used by `BackchannelDetector`.

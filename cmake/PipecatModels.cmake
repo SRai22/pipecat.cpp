@@ -17,7 +17,6 @@ pipecat_download_model(silero_vad.onnx
 pipecat_download_model(smart-turn-v3.2-cpu.onnx
   pipecat-ai/smart-turn-v3 f766f81d3cfdf7737ac64aad813d91bbfd56bf93 smart-turn-v3.2-cpu.onnx
   2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f)
-# Not run by the library yet.
 pipecat_download_model(backchannel-fp32.onnx
   pipecat-ai/backchannel-detector 4896f4774cdf1a9c5b581b0cd4a0c4000e8bb854 backchannel-fp32.onnx
   3e5d47740e5f75211cc78c5df701be9afe7b76c4115144212a18598766909240)

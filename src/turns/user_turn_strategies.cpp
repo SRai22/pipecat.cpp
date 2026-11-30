@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <sstream>
 
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
@@ -71,6 +72,145 @@ Awaitable<void> MinWordsUserTurnStartStrategy::process_frame(FramePtr frame) {
       co_await trigger_reset_aggregation();
     }
   }
+}
+
+BackchannelUserTurnStartStrategy::BackchannelUserTurnStartStrategy(std::shared_ptr<BaseBackchannelDetector> detector,
+                                                                   BackchannelParams params, bool enable_interruptions)
+    : BaseUserTurnStartStrategy(enable_interruptions, "BackchannelUserTurnStartStrategy"),
+      detector_(detector ? std::move(detector) : std::make_shared<BackchannelDetector>()),
+      params_(params) {}
+
+Awaitable<void> BackchannelUserTurnStartStrategy::process_frame(FramePtr frame) {
+  if (is<BotStartedSpeakingFrame>(frame)) {
+    bot_started();
+  } else if (is<BotStoppedSpeakingFrame>(frame)) {
+    bot_stopped();
+    // Still talking when the bot finished: the floor is the user's.
+    if (user_speaking_ && overlap_ == Overlap::Pending) co_await report_user_turn_started();
+  } else if (is<VADUserStartedSpeakingFrame>(frame)) {
+    user_speaking_ = true;
+    speech_secs_ = 0;
+    // VAD reports speech late: the model's verdict on its first moments still counts.
+    if (heard_ - voiced_at_ > BaseBackchannelDetector::SAMPLE_RATE / 2) backchannel_ = 0;
+    held_ = nullptr;
+    // Speech within an open turn is that turn's, never a backchannel.
+    overlap_ = bot_speaking_ && !turn_active_ ? Overlap::Pending : Overlap::None;
+    if (!bot_speaking_) co_await report_user_turn_started();
+  } else if (is<VADUserStoppedSpeakingFrame>(frame)) {
+    user_speaking_ = false;
+    if (overlap_ == Overlap::Pending) co_await judge();
+  } else if (auto* audio = frame_cast<InputAudioRawFrame>(frame)) {
+    co_await handle_audio(*audio);
+  } else if (is_any<TranscriptionFrame, InterimTranscriptionFrame>(frame)) {
+    co_await handle_transcription(frame);
+  }
+}
+
+Awaitable<void> BackchannelUserTurnStartStrategy::judge() {
+  overlap_ = backchannel_ >= params_.backchannel_threshold ? Overlap::Backchannel : Overlap::Unsure;
+  if (held_) co_await handle_transcription(std::exchange(held_, nullptr));
+}
+
+Awaitable<void> BackchannelUserTurnStartStrategy::handle_transcription(FramePtr frame) {
+  auto* final_text = frame_cast<TranscriptionFrame>(frame);
+  if (overlap_ == Overlap::Backchannel) {
+    // Not part of the user's turn: drop it from the aggregation.
+    co_await trigger_reset_aggregation();
+    if (!final_text) co_return;
+    auto backchannel = std::make_shared<UserBackchannelFrame>();
+    backchannel->text = final_text->text;
+    backchannel->user_id = final_text->user_id;
+    backchannel->timestamp = final_text->timestamp;
+    overlap_ = Overlap::None;
+    co_await push_frame(backchannel);
+  } else if (overlap_ == Overlap::Unsure) {
+    if (final_text) co_await report_user_turn_started();
+  } else if (overlap_ == Overlap::Pending) {
+    if (final_text) held_ = frame;
+  } else if (!bot_speaking_) {
+    co_await report_user_turn_started();
+  }
+}
+
+Awaitable<void> BackchannelUserTurnStartStrategy::handle_audio(const InputAudioRawFrame& frame) {
+  constexpr int rate = BaseBackchannelDetector::SAMPLE_RATE;
+  constexpr int chunk = BaseBackchannelDetector::CHUNK_SAMPLES;
+  constexpr int frame_samples = chunk / BaseBackchannelDetector::FRAMES_PER_CHUNK;
+  if (frame.sample_rate <= 0 || frame.num_channels <= 0) co_return;
+
+  // The first channel only.
+  std::string mono;
+  const size_t stride = 2 * static_cast<size_t>(frame.num_channels);
+  for (size_t i = 0; i + 2 <= frame.audio.size(); i += stride) mono.append(frame.audio, i, 2);
+  if (frame.sample_rate != rate) mono = resampler_.resample(mono, frame.sample_rate, rate);
+  for (size_t i = 0; i + 2 <= mono.size(); i += 2) {
+    int16_t s;
+    std::memcpy(&s, mono.data() + i, 2);
+    samples_.push_back(s / 32768.0f);
+  }
+
+  // The model hears all the audio, not just the overlaps: it is a streaming model.
+  while (samples_.size() >= static_cast<size_t>(chunk)) {
+    std::vector<float> input(samples_.begin(), samples_.begin() + chunk);
+    samples_.erase(samples_.begin(), samples_.begin() + chunk);
+    std::array<BackchannelBotState, BaseBackchannelDetector::FRAMES_PER_CHUNK> bot;
+    for (auto& state : bot) {
+      heard_ += frame_samples;
+      auto since = [&](const std::optional<long>& at) { return at ? static_cast<double>(heard_ - *at) / rate : 5.0; };
+      state = {bot_speaking_, since(bot_onset_), since(bot_resumed_), since(bot_stop_)};
+    }
+
+    BackchannelPrediction p;
+    try {
+      p = detector_->predict(input, bot);
+    } catch (const std::exception& e) {
+      // Left unjudged, the speech starts the turn at its transcription.
+      logger::error("{}: backchannel detection failed: {}", name(), e.what());
+      continue;
+    }
+    if (p.voice >= 0.5f) {
+      backchannel_ = p.backchannel;
+      voiced_at_ = heard_;
+    }
+    if (overlap_ == Overlap::None || !user_speaking_) continue;
+    speech_secs_ += static_cast<double>(chunk) / rate;
+    if (p.floor >= params_.floor_threshold) {
+      logger::debug("{}: the user takes the floor ({:.2f})", name(), p.floor);
+      overlap_ = Overlap::None;
+      co_await report_user_turn_started();
+    } else if (overlap_ == Overlap::Pending && speech_secs_ >= params_.backstop_secs) {
+      co_await judge();
+    }
+  }
+}
+
+// shortcut: the strategy sees only BotStarted/StoppedSpeaking, so the bot's last 200 ms pause is taken to be
+// the gap between utterances; watch the output audio if pauses inside an utterance turn out to matter.
+void BackchannelUserTurnStartStrategy::bot_started() {
+  if (bot_speaking_) return;
+  bot_speaking_ = true;
+  bot_onset_ = heard_;
+  if (bot_stop_ && heard_ - *bot_stop_ >= BaseBackchannelDetector::SAMPLE_RATE / 5) bot_resumed_ = heard_;
+}
+
+void BackchannelUserTurnStartStrategy::bot_stopped() {
+  if (!bot_speaking_) return;
+  bot_speaking_ = false;
+  bot_stop_ = heard_;
+}
+
+Awaitable<void> BackchannelUserTurnStartStrategy::handle_user_turn_started() {
+  turn_active_ = true;
+  overlap_ = Overlap::None;
+  held_ = nullptr;
+  co_return;
+}
+
+Awaitable<void> BackchannelUserTurnStartStrategy::handle_user_turn_stopped() {
+  turn_active_ = false;
+  overlap_ = Overlap::None;
+  held_ = nullptr;
+  co_return;
 }
 
 Awaitable<void> ExternalUserTurnStartStrategy::process_frame(FramePtr frame) {

@@ -83,8 +83,17 @@ Open <http://localhost:8080/client.html>, click **Connect** and allow the microp
 | `TTS_BASE_URL` | `http://localhost:8000/v3` |
 | `TTS_MODEL` | `OpenVINO/Kokoro-82M-int8-ov` |
 | `TTS_VOICE` | `af_heart` |
+| `BACKCHANNEL` | `1`; `0` lets any speech interrupt the bot |
 
 Whisper is asked for English. The models are loaded once and shared by all sessions.
+
+## Backchannels
+
+Saying "mm-hmm" or "right" while the bot talks should not stop it; "wait" or "no" should. This is
+`BackchannelUserTurnStartStrategy` (English only). To try it, ask for a long answer, then interject. The bot logs
+`Backchannel, talking on: <words>` for what it talked through (only if Whisper transcribed something), and with
+`PIPECAT_LOG_LEVEL=DEBUG` also `the user takes the floor`. Compare with `BACKCHANNEL=0`. Not yet tried with a
+live microphone.
 
 ## Tested
 

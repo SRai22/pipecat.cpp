@@ -3,7 +3,8 @@
 // Speech is made by an OpenAI-compatible server; README.md here starts one.
 //
 // Environment: LLAMA_MODEL (a GGUF chat model) and WHISPER_MODEL (a ggml-*.bin file) are required; TTS_BASE_URL,
-// TTS_MODEL and TTS_VOICE are optional.
+// TTS_MODEL and TTS_VOICE are optional. A backchannel ("mm-hmm") does not interrupt the bot; BACKCHANNEL=0 turns
+// that off.
 // Needs a build with -DPIPECAT_WITH_WEBRTC=ON -DPIPECAT_WITH_LLAMA=ON -DPIPECAT_WITH_WHISPER=ON.
 
 #include <cstdlib>
@@ -57,7 +58,13 @@ Awaitable<void> run_session(std::shared_ptr<SmallWebRTCConnection> connection, M
       .voice = env("TTS_VOICE", "af_heart")});
 
   auto context = std::make_shared<LLMContext>();
-  LLMContextAggregatorPair aggregators(context);
+  LLMUserAggregatorParams user_params;
+  if (env("BACKCHANNEL", "1") != "0")
+    user_params.user_turn_strategies.start = {std::make_shared<BackchannelUserTurnStartStrategy>()};
+  LLMContextAggregatorPair aggregators(context, user_params);
+  aggregators.user()->add_event_handler("on_user_backchannel", [](UserBackchannelMessage m) {
+    logger::info("Backchannel, talking on: {}", m.content);
+  });
 
   auto worker = std::make_shared<PipelineWorker>(
       std::make_shared<Pipeline>(std::vector<FrameProcessorPtr>{

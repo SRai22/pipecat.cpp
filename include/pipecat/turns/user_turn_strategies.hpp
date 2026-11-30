@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "pipecat/audio/resamplers/resampler.hpp"
+#include "pipecat/audio/turn/backchannel.hpp"
 #include "pipecat/audio/turn/smart_turn.hpp"
 #include "pipecat/processors/frame_processor.hpp"
 #include "pipecat/utils/base_object.hpp"
@@ -147,6 +149,59 @@ class MinWordsUserTurnStartStrategy : public BaseUserTurnStartStrategy {
   int min_words_;
   bool use_interim_;
   bool bot_speaking_ = false;
+};
+
+struct BackchannelParams {
+  /// Probability of taking the floor at which the bot is interrupted.
+  float floor_threshold = 0.7f;
+  /// Probability at which speech counts as a backchannel, once the user stops or the backstop passes.
+  float backchannel_threshold = 0.7f;
+  /// Speech this long is judged without waiting for the user to stop.
+  double backstop_secs = 1.2;
+};
+
+/// While the bot speaks, a model judges the user's audio: taking the floor starts the turn at once, a
+/// backchannel is kept out of the turn and the context and reported as a UserBackchannelFrame (when its final
+/// transcription arrives); the model keeps listening, so "yeah... no, wait" still takes the floor. Speech the
+/// model is unsure of starts the turn at its final transcription. While
+/// the bot is quiet, VAD and transcriptions start the turn as usual.
+///
+/// Use it alone: a VAD or transcription start strategy beside it interrupts on every backchannel. The input
+/// audio must be echo cancelled, and speech VAD misses while the bot talks starts no turn.
+class BackchannelUserTurnStartStrategy : public BaseUserTurnStartStrategy {
+ public:
+  explicit BackchannelUserTurnStartStrategy(std::shared_ptr<BaseBackchannelDetector> detector = nullptr,
+                                            BackchannelParams params = {}, bool enable_interruptions = true);
+  Awaitable<void> process_frame(FramePtr frame) override;
+  Awaitable<void> handle_user_turn_started() override;
+  Awaitable<void> handle_user_turn_stopped() override;
+
+ private:
+  /// The verdict on speech that began while the bot spoke.
+  enum class Overlap { None, Pending, Unsure, Backchannel };
+
+  Awaitable<void> handle_audio(const InputAudioRawFrame& frame);
+  Awaitable<void> handle_transcription(FramePtr frame);
+  /// Settles speech that did not take the floor.
+  Awaitable<void> judge();
+  void bot_started();
+  void bot_stopped();
+
+  std::shared_ptr<BaseBackchannelDetector> detector_;
+  BackchannelParams params_;
+  StreamResampler resampler_;
+  std::vector<float> samples_;  ///< Audio not yet a whole chunk.
+  Overlap overlap_ = Overlap::None;
+  bool user_speaking_ = false;
+  bool turn_active_ = false;
+  FramePtr held_;  ///< A final transcription that arrived before the verdict.
+  double speech_secs_ = 0;
+  float backchannel_ = 0;  ///< The latest verdict on a frame with the user's voice in it,
+  long voiced_at_ = 0;     ///< and when that was.
+  bool bot_speaking_ = false;
+  // The model's clock is the user's audio, so its times are counted in samples heard.
+  long heard_ = 0;
+  std::optional<long> bot_onset_, bot_resumed_, bot_stop_;
 };
 
 /// Takes its cue from another processor: a ProposedUserStartedSpeakingFrame

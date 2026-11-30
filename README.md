@@ -104,6 +104,18 @@ the build, into `<build dir>/models`; for an offline build, fill a directory bef
 `<exe dir>/../share/pipecat`, `<exe dir>/data`, then the build's `models/`. Pass
 `-DPIPECAT_EMBED_SOURCE_DATA_DIR=OFF` when packaging so no source path is compiled in.
 
+### Backchannels
+
+So that "mm-hmm" does not cut the bot off, give the user aggregator this start strategy alone:
+
+```cpp
+params.user_turn_strategies.start = {std::make_shared<BackchannelUserTurnStartStrategy>()};
+```
+
+It runs [pipecat-ai/backchannel-detector](https://huggingface.co/pipecat-ai/backchannel-detector) (English only;
+needs `PIPECAT_WITH_ONNXRUNTIME`) on echo-cancelled input audio, with VAD (an analyzer on the aggregator, or a `VADProcessor` ahead of it).
+`on_user_backchannel` reports what it held back.
+
 ## Dependencies
 
 | Need | Library |
