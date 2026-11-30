@@ -7,3 +7,7 @@ build_config.log
 
 .env
 build-pkg/
+
+# Local working notes, not published
+progress.md
+checks.md

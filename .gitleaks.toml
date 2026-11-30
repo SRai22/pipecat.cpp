@@ -1,0 +1,6 @@
+# The redaction tests hold deliberate fake keys.
+[extend]
+useDefault = true
+
+[allowlist]
+paths = ['''^tests/test_redaction\.cpp$''']

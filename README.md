@@ -5,6 +5,8 @@ for real-time voice and multimodal conversational agents. Same architecture and
 names as the Python library: frames flow through a pipeline of frame
 processors, run by workers on a runner.
 
+This is an unofficial port. It is not affiliated with or endorsed by Daily or the Pipecat project.
+
 ## Build
 
 Requires CMake 3.24+ and a C++20 compiler (MSVC 2022, GCC 13+/14, Clang 18).
@@ -48,7 +50,7 @@ Models can also run inside the process, opt-in and off by default: `-DPIPECAT_WI
 `-DPIPECAT_WITH_WHISPER=ON` adds `WhisperCppSTTService` ([whisper.cpp](https://github.com/ggml-org/whisper.cpp)).
 Both are fetched (MIT), built static and share one copy of ggml. Build them as `Release`: in a Debug build models run
 many times slower. They are CPU builds tuned to the building machine (ggml's `GGML_NATIVE`); turn that off for a binary
-meant for other machines. GPU backends and OpenVINO have not been tried. Their tests need model files and are skipped
+meant for other machines. ggml's GPU and OpenVINO backends have not been tried (the OpenVINO Model Server example is a separate route). Their tests need model files and are skipped
 without them (see `tests/test_llamacpp_llm.cpp` and `tests/test_whispercpp_stt.cpp`). An installed package does not
 carry them.
 
@@ -225,12 +227,23 @@ Python Pipecat uses.
 - `examples/video_capture` (needs `-DPIPECAT_WITH_OPENCV=ON`): lists the cameras OpenCV can open, lets you pick one
   (or pass an index or a video file), and shows it at 15 fps in a window. q or Esc quits. No API keys.
 
-## Status
+## Models used by the examples
 
-See `progress.md` for what is ported and what remains, and `checks.md` for the evidence per requirement.
+Check each model's own page before you redistribute it.
+
+| Model | Examples | License |
+|---|---|---|
+| Silero VAD | all voice bots | MIT |
+| Smart Turn v3.2 | voice bots using the default turn strategies | BSD 2-Clause |
+| backchannel-detector | `llamacpp_voice_bot` | BSD 2-Clause |
+| Whisper base.en / base | `llamacpp_voice_bot`, `vision_voice_bot`, `ovms_voice_bot` | MIT |
+| Qwen2.5-1.5B-Instruct | `llamacpp_voice_bot`, `ovms_voice_bot` | Apache-2.0 |
+| SmolVLM2-500M-Video-Instruct | `vision_voice_bot` | Apache-2.0 |
+| Kokoro-82M | `llamacpp_voice_bot`, `vision_voice_bot`, `ovms_voice_bot` | Apache-2.0 |
 
 ## License
 
 BSD 2-Clause, see `LICENSE`. This is a port of [Pipecat](https://github.com/pipecat-ai/pipecat)
 (Copyright (c) Daily); the upstream copyright notice is retained as the license requires.
 The C++ port is Copyright (c) 2026 Shravan Somashekara Rai.
+Licenses of the libraries the build uses are in `THIRD_PARTY_NOTICES.md`.
