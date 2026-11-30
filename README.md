@@ -1,5 +1,7 @@
 # pipecat.cpp
 
+[![CI](https://github.com/SRai22/pipecat.cpp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SRai22/pipecat.cpp/actions/workflows/ci.yml)
+
 A C++20 port of [Pipecat](https://github.com/pipecat-ai/pipecat), the framework
 for real-time voice and multimodal conversational agents. Same architecture and
 names as the Python library: frames flow through a pipeline of frame
