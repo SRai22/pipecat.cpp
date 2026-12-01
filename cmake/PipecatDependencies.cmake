@@ -70,6 +70,12 @@ if(PIPECAT_WITH_ONNXRUNTIME)
   # Lay the package out as include/ and lib/, which the rest of the build and the install rules expect.
   if(WIN32)
     set(_ort_rid win-x64)
+  elseif(APPLE)
+    if(CMAKE_OSX_ARCHITECTURES MATCHES "x86_64" OR (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64"))
+      set(_ort_rid osx-x64)
+    else()
+      set(_ort_rid osx-arm64)
+    endif()
   elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
     set(_ort_rid linux-arm64)
   else()
@@ -80,6 +86,12 @@ if(PIPECAT_WITH_ONNXRUNTIME)
   file(COPY "${onnxruntime_SOURCE_DIR}/build/native/include/" DESTINATION "${_ort_root}/include")
   if(WIN32)
     file(COPY "${_ort_native}/onnxruntime.lib" "${_ort_native}/onnxruntime.dll" DESTINATION "${_ort_root}/lib")
+  elseif(APPLE)
+    # The dylib's install name is @rpath/libonnxruntime.1.20.1.dylib.
+    configure_file("${_ort_native}/libonnxruntime.dylib"
+      "${_ort_root}/lib/libonnxruntime.${PIPECAT_ONNXRUNTIME_VERSION}.dylib" COPYONLY)
+    file(CREATE_LINK libonnxruntime.${PIPECAT_ONNXRUNTIME_VERSION}.dylib
+      "${_ort_root}/lib/libonnxruntime.dylib" SYMBOLIC)
   else()
     # The library's soname is libonnxruntime.so.1, which the package does not name it.
     configure_file("${_ort_native}/libonnxruntime.so" "${_ort_root}/lib/libonnxruntime.so.1" COPYONLY)
@@ -91,6 +103,10 @@ if(PIPECAT_WITH_ONNXRUNTIME)
     set_target_properties(pipecat_onnxruntime PROPERTIES
       IMPORTED_IMPLIB "${onnxruntime_SOURCE_DIR}/lib/onnxruntime.lib"
       IMPORTED_LOCATION "${onnxruntime_SOURCE_DIR}/lib/onnxruntime.dll"
+      INTERFACE_INCLUDE_DIRECTORIES "${onnxruntime_SOURCE_DIR}/include")
+  elseif(APPLE)
+    set_target_properties(pipecat_onnxruntime PROPERTIES
+      IMPORTED_LOCATION "${onnxruntime_SOURCE_DIR}/lib/libonnxruntime.dylib"
       INTERFACE_INCLUDE_DIRECTORIES "${onnxruntime_SOURCE_DIR}/include")
   else()
     set_target_properties(pipecat_onnxruntime PROPERTIES

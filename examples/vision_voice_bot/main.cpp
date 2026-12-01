@@ -137,7 +137,7 @@ int main() {
   try {
     auto path = env("WHISPER_MODEL");
     if (path.empty()) throw std::runtime_error("set WHISPER_MODEL to a ggml-*.bin file (see README.md)");
-    auto whisper = WhisperCppModel::load(path);
+    auto whisper = WhisperCppModel::load(path, env("WHISPER_GPU", "0") == "1");
     auto port = static_cast<unsigned short>(std::stoi(env("BOT_PORT", "7860")));
     run_main([&] { return serve(whisper, port); });
   } catch (const std::exception& e) {

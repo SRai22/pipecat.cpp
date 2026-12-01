@@ -4,7 +4,7 @@
 //
 // Environment: LLAMA_MODEL (a GGUF chat model) and WHISPER_MODEL (a ggml-*.bin file) are required; TTS_BASE_URL,
 // TTS_MODEL and TTS_VOICE are optional. A backchannel ("mm-hmm") does not interrupt the bot; BACKCHANNEL=0 turns
-// that off.
+// that off. LLAMA_GPU_LAYERS (e.g. 999 for all) and WHISPER_GPU=1 use the GPU backend of the build (Metal on macOS).
 // Needs a build with -DPIPECAT_WITH_WEBRTC=ON -DPIPECAT_WITH_LLAMA=ON -DPIPECAT_WITH_WHISPER=ON.
 
 #include <cstdlib>
@@ -109,7 +109,9 @@ int main() {
     auto llm_path = env("LLAMA_MODEL"), stt_path = env("WHISPER_MODEL");
     if (llm_path.empty() || stt_path.empty())
       throw std::runtime_error("set LLAMA_MODEL and WHISPER_MODEL to model files (see README.md)");
-    Models models{LlamaCppModel::load(llm_path), WhisperCppModel::load(stt_path)};
+    int gpu_layers = std::stoi(env("LLAMA_GPU_LAYERS", "0"));
+    bool whisper_gpu = env("WHISPER_GPU", "0") == "1";
+    Models models{LlamaCppModel::load(llm_path, gpu_layers), WhisperCppModel::load(stt_path, whisper_gpu)};
     run_main([&] { return serve(models); });
   } catch (const std::exception& e) {
     std::cerr << "error: " << e.what() << "\n";
