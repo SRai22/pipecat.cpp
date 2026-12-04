@@ -28,3 +28,40 @@ above, at the version set in `cmake/PipecatDependencies.cmake`; this project doe
 
 [OpenVINO Model Server](https://github.com/openvinotoolkit/model_server) (Apache-2.0) runs as a separate container
 in some examples and is not linked. Model licenses are listed in `README.md` and `data/README.md`.
+
+## Web client (`web/`)
+
+Unlike the libraries above, the web client contains source copied into this repository:
+
+- `web/src/components/pipecat/`, `web/src/hooks/use-pipecat-*` and `web/src/lib/` come from
+  [Pipecat UI](https://github.com/pipecat-ai/pipecat-ui) (BSD 2-Clause, Copyright (c) Daily, the same license as
+  `LICENSE`).
+- `web/src/components/ui/` is generated from [shadcn/ui](https://github.com/shadcn-ui/ui) and is used under this
+  license:
+
+```
+MIT License
+
+Copyright (c) 2023 shadcn
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+The npm packages the client depends on (React, Vite, Tailwind CSS, `@pipecat-ai/*` and others) are installed by
+`npm install` and are not kept in this repository; each keeps its own license.
