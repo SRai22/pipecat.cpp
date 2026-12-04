@@ -100,6 +100,7 @@ Awaitable<SmallWebRTCAnswer> SmallWebRTCRequestHandler::handle_web_request(Small
         std::erase_if(*pcs, [id](auto& entry) { return entry.second.get() == id; });
       }
     });
+    connection->set_request_data(request.request_data);
     if (callback) {
       try {
         co_await callback(connection);

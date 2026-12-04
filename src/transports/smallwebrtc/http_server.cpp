@@ -3,6 +3,9 @@
 #include "pipecat/transports/smallwebrtc/http_server.hpp"
 
 #include <atomic>
+#include <deque>
+#include <map>
+#include <mutex>
 #include <format>
 #include <random>
 #include <regex>
@@ -34,6 +37,14 @@ Response error_reply(http::status status, const std::string& detail) {
   return reply(status, json::object{{"detail", detail}});
 }
 
+/// The `<id>` of `/sessions/<id>/api/offer`, or empty.
+std::string session_of(std::string_view target) {
+  static const std::regex pattern(R"(^/sessions/([^/]+)/api/offer$)");
+  auto path = target.substr(0, target.find('?'));
+  std::match_results<std::string_view::const_iterator> m;
+  return std::regex_match(path.begin(), path.end(), m, pattern) ? m[1].str() : std::string();
+}
+
 /// `/api/offer`, or `/sessions/<id>/api/offer`.
 bool is_offer_path(std::string_view target) {
   static const std::regex pattern(R"(^(/sessions/[^/]+)?/api/offer$)");
@@ -49,6 +60,11 @@ struct SmallWebRTCHttpServer::Impl {
   std::string host;
   int requested_port;
   std::atomic<int> bound_port{0};
+  // What each `/start` was sent, for the offer that follows under that session. Bounded: sessions that never
+  // connect must not pile up.
+  std::mutex sessions_mutex;
+  std::map<std::string, json::value> session_data;
+  std::deque<std::string> session_order;
 
   Awaitable<Response> route(const http::request<http::string_body>& req) {
     std::string_view target = req.target();
@@ -62,6 +78,17 @@ struct SmallWebRTCHttpServer::Impl {
         std::random_device rd;
         std::string id;
         for (int i = 0; i < 16; ++i) id += std::format("{:02x}", rd() & 0xFF);
+        boost::system::error_code ec;
+        auto data = req.body().empty() ? json::value() : json::parse(req.body(), ec);
+        if (!ec && !data.is_null()) {
+          std::lock_guard lock(sessions_mutex);
+          session_data[id] = std::move(data);
+          session_order.push_back(id);
+          while (session_order.size() > 64) {
+            session_data.erase(session_order.front());
+            session_order.pop_front();
+          }
+        }
         co_return reply(http::status::ok, json::object{{"sessionId", id}});
       }
       if (is_offer_path(target) && (method == http::verb::post || method == http::verb::patch)) {
@@ -69,7 +96,14 @@ struct SmallWebRTCHttpServer::Impl {
         auto body = json::parse(req.body(), ec);
         if (ec) co_return error_reply(http::status::unprocessable_entity, "invalid JSON: " + ec.message());
         if (method == http::verb::post) {
-          auto answer = co_await handler->handle_web_request(SmallWebRTCRequest::from_json(body), on_connection);
+          auto request = SmallWebRTCRequest::from_json(body);
+          if (request.request_data.is_null()) {
+            // The client gave its settings to /start, as the Python runner's clients do.
+            std::lock_guard lock(sessions_mutex);
+            if (auto it = session_data.find(session_of(target)); it != session_data.end())
+              request.request_data = it->second;
+          }
+          auto answer = co_await handler->handle_web_request(std::move(request), on_connection);
           co_return reply(http::status::ok,
                           json::object{{"sdp", answer.sdp}, {"type", answer.type}, {"pc_id", answer.pc_id}});
         }

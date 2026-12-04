@@ -67,6 +67,11 @@ class SmallWebRTCConnection : public BaseObject, public std::enable_shared_from_
   /// Identifies the session to the client ("SmallWebRTCConnection#<n>-<hex>").
   const std::string& pc_id() const;
 
+  /// What the client asked for when it started the session (`requestData`, from the offer or from `/start`);
+  /// null when it sent nothing. It comes from the client: check it before use.
+  const boost::json::value& request_data() const { return request_data_; }
+  void set_request_data(boost::json::value data) { request_data_ = std::move(data); }
+
   /// Takes the client's SDP offer and prepares the answer. Waits for ICE gathering, so the answer carries
   /// the server's candidates and the client needs no trickle ICE from this side.
   Awaitable<void> initialize(std::string sdp, std::string type);
@@ -107,6 +112,7 @@ class SmallWebRTCConnection : public BaseObject, public std::enable_shared_from_
  private:
   struct Impl;
   std::shared_ptr<Impl> impl_;
+  boost::json::value request_data_;
 };
 
 }  // namespace pipecat

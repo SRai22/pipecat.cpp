@@ -4,8 +4,8 @@
 //
 // Environment, all optional: HARU_URL (default ws://127.0.0.1:8770), HARU_PRESET, HARU_LANG, HARU_VOICE,
 // HARU_SPEAK_FIRST=1 (Haru opens the conversation), HARU_TEMPERATURE, and HARU_SESSION_FILE (a JSON file of
-// session settings and character card, such as scenarios/lost_luggage.json; the variables above override it). The page to open is the one of
-// examples/ovms_voice_bot: python3 -m http.server 8080 --bind 127.0.0.1 --directory examples/ovms_voice_bot
+// session settings and character card, such as scenarios/lost_luggage.json; the variables above override it). The client is the web app in web/ (`npm run dev`,
+// http://localhost:3700), whose prompt panel sets the card per session; HARU_* variables and the file are the defaults.
 // Needs a build with -DPIPECAT_WITH_WEBRTC=ON.
 
 #include <cstdlib>
@@ -31,6 +31,19 @@ std::string env(const char* name, const char* fallback = "") {
   return v ? v : fallback;
 }
 
+/// Card and session settings a client may set in its start request. Haru's server checks the values again.
+void apply_requested_settings(const std::shared_ptr<SmallWebRTCConnection>& connection, json::object& session) {
+  const auto& data = connection->request_data();
+  if (!data.is_object()) return;
+  for (const char* key : {"preset", "persona", "name", "gender", "backchannel", "other_name", "relationship",
+                          "situation", "lang", "voice", "speak_first", "temperature", "guidance", "eop_bias", "seed"}) {
+    auto* v = data.as_object().if_contains(key);
+    if (!v) continue;
+    bool ok = v->is_bool() || v->is_number() || (v->is_string() && v->as_string().size() <= 4000);
+    if (ok && !(v->is_string() && v->as_string().empty())) session[key] = *v;
+  }
+}
+
 /// One client's session: its own transport, pipeline and runner, until the client leaves.
 Awaitable<void> run_session(std::shared_ptr<SmallWebRTCConnection> connection) {
   TransportParams params;
@@ -51,6 +64,7 @@ Awaitable<void> run_session(std::shared_ptr<SmallWebRTCConnection> connection) {
   if (auto v = env("HARU_VOICE"); !v.empty()) options.session["voice"] = v;
   if (auto v = env("HARU_TEMPERATURE"); !v.empty()) options.session["temperature"] = std::stod(v);
   if (auto v = env("HARU_SPEAK_FIRST"); !v.empty()) options.session["speak_first"] = v == "1";
+  apply_requested_settings(connection, options.session);
   auto haru = std::make_shared<HaruSpeechService>(options);
   haru->add_event_handler("on_ready", [] { logger::info("Haru is listening"); });
 
