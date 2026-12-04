@@ -1,4 +1,5 @@
-// Haru-4B, a full-duplex speech-to-speech model, served by a websocket sidecar (haru_server.py in haru-voice-demo).
+// Haru-4B, a full-duplex speech-to-speech model, served by a websocket server
+// (examples/haru_voice_bot/server/haru_server.py).
 #pragma once
 
 #include <memory>
@@ -19,7 +20,7 @@ inline constexpr int HARU_SAMPLE_RATE = 24000;
 
 struct HaruSpeechOptions {
   std::string url = "ws://127.0.0.1:8770";
-  /// Sent as the first message of every connection: preset, persona, name, gender, backchannel, other_name,
+  /// Sent as the first message of every connection: persona, name, gender, backchannel, other_name,
   /// relationship, situation, lang, voice, speak_first, temperature, guidance, eop_bias, quantize. All optional.
   boost::json::object session;
   std::optional<std::string> name;

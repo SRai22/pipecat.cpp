@@ -27,7 +27,8 @@ MPL-2.0 (libdatachannel, libjuice): a binary that links them must say where thei
 above, at the version set in `cmake/PipecatDependencies.cmake`; this project does not modify it.
 
 [OpenVINO Model Server](https://github.com/openvinotoolkit/model_server) (Apache-2.0) runs as a separate container
-in some examples and is not linked. Model licenses are listed in `README.md` and `data/README.md`.
+in some examples and is not linked. `examples/haru_voice_bot/server` runs [Haru-4B](https://huggingface.co/higurashi-ai/Haru-4B)
+through `haru-speech-mlx` (both Apache-2.0), which `uv` installs when you run it; neither is part of this repository. Model licenses are listed in `README.md` and `data/README.md`.
 
 ## Web client (`web/`)
 
