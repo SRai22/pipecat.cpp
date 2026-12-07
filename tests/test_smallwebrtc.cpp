@@ -501,6 +501,42 @@ BOOST_AUTO_TEST_CASE(the_http_endpoints_connect_a_client) {
   }());
 }
 
+BOOST_AUTO_TEST_CASE(the_settings_a_client_sends_to_start_reach_its_connection) {
+  run_sync([]() -> Awaitable<void> {
+    auto ex = co_await asio::this_coro::executor;
+    FakeBrowser browser;
+    auto handler = std::make_shared<SmallWebRTCRequestHandler>();
+    std::shared_ptr<SmallWebRTCConnection> connection;
+    SmallWebRTCHttpServer server(handler, [&](std::shared_ptr<SmallWebRTCConnection> c) -> Awaitable<void> {
+      connection = c;
+      co_return;
+    }, "127.0.0.1", 0);
+    asio::cancellation_signal stop;
+    bool server_done = false;
+    asio::co_spawn(ex, server.run(), asio::bind_cancellation_slot(stop.slot(), [&](std::exception_ptr) { server_done = true; }));
+    const bool listening = co_await wait_until([&] { return server.port() != 0; });
+    BOOST_REQUIRE(listening);
+    auto base = "http://127.0.0.1:" + std::to_string(server.port());
+    Headers json_headers{{"Content-Type", "application/json"}};
+
+    auto started = co_await HttpClient::request("POST", base + "/start", json_headers, R"({"system_prompt":"Be brief."})");
+    BOOST_REQUIRE_EQUAL(started.status, 200);
+    auto session = std::string(json::parse(started.body).as_object().at("sessionId").as_string());
+
+    auto body = json::serialize(json::object{{"sdp", browser.offer()}, {"type", "offer"}});
+    auto response = co_await HttpClient::request("POST", base + "/sessions/" + session + "/api/offer", json_headers, body);
+    BOOST_TEST(response.status == 200);
+    BOOST_REQUIRE(connection);
+    BOOST_REQUIRE(connection->request_data().is_object());
+    BOOST_TEST(connection->request_data().as_object().at("system_prompt").as_string() == "Be brief.");
+
+    stop.emit(asio::cancellation_type::all);
+    const bool stopped = co_await wait_until([&] { return server_done; });
+    BOOST_TEST(stopped);
+    co_await handler->close();
+  }());
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 #endif  // PIPECAT_WITH_WEBRTC

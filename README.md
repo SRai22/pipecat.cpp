@@ -222,6 +222,9 @@ Python Pipecat uses.
   whisper.cpp and llama.cpp inside the bot and Kokoro from a server. See [its README](examples/llamacpp_voice_bot/README.md).
 - `examples/vision_voice_bot` (needs the WebRTC, OpenCV and whisper.cpp flags): ask aloud what the camera sees;
   SmolVLM2 on `llama-server` answers and Kokoro speaks. See [its README](examples/vision_voice_bot/README.md).
+- `examples/haru_voice_bot` (needs `-DPIPECAT_WITH_WEBRTC=ON`): talk to Haru-4B, a speech-to-speech model that
+  listens and speaks at once, from a browser. The model runs in a small Python server on Apple silicon. See
+  [its README](examples/haru_voice_bot/README.md).
 - `examples/smallwebrtc_voice_bot` (needs `-DPIPECAT_WITH_WEBRTC=ON`): the same bot as `websocket_voice_bot` served to a
   browser over WebRTC on port 7860; `--echo` needs no API keys. `test.html` next to it is a browser check for
   `--echo`: serve the folder (`python3 -m http.server 8000`), open `/test.html` and click Start test.
@@ -242,6 +245,7 @@ Check each model's own page before you redistribute it.
 | Qwen2.5-1.5B-Instruct | `llamacpp_voice_bot`, `ovms_voice_bot` | Apache-2.0 |
 | SmolVLM2-500M-Video-Instruct | `vision_voice_bot` | Apache-2.0 |
 | Kokoro-82M | `llamacpp_voice_bot`, `vision_voice_bot`, `ovms_voice_bot` | Apache-2.0 |
+| Haru-4B | `haru_voice_bot` | Apache-2.0 |
 
 ## License
 

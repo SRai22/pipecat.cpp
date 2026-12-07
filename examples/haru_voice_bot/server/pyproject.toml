@@ -1,0 +1,13 @@
+[project]
+name = "haru-server"
+version = "0.1.0"
+description = "Websocket server for Haru-4B (MLX), used by pipecat.cpp's example_haru_voice_bot"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "haru-speech-mlx>=0.1.0",
+    "websockets>=13",
+    "numpy>=1.26",
+]
+
+[tool.uv]
+package = false
