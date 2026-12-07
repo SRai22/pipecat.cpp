@@ -30,6 +30,11 @@ if(PIPECAT_WITH_WEBRTC)
   target_link_libraries(example_ovms_voice_bot PRIVATE pipecat::pipecat)
   pipecat_copy_runtime_dlls(example_ovms_voice_bot)
 
+  # Haru-4B through its websocket sidecar.
+  add_executable(example_haru_voice_bot ${CMAKE_CURRENT_SOURCE_DIR}/haru_voice_bot/main.cpp)
+  target_link_libraries(example_haru_voice_bot PRIVATE pipecat::pipecat)
+  pipecat_copy_runtime_dlls(example_haru_voice_bot)
+
   # whisper.cpp and llama.cpp in-process.
   if(PIPECAT_WITH_LLAMA AND PIPECAT_WITH_WHISPER)
     add_executable(example_llamacpp_voice_bot ${CMAKE_CURRENT_SOURCE_DIR}/llamacpp_voice_bot/main.cpp)

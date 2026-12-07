@@ -32,6 +32,16 @@ std::string env(const char* name, const char* fallback = "") {
   return v ? v : fallback;
 }
 
+/// The system prompt a client asked for in its start request (`{"system_prompt": "..."}`), or `fallback`. It comes
+/// from the client, so it must be a string of reasonable size.
+std::string requested_system_prompt(const std::shared_ptr<SmallWebRTCConnection>& connection, const std::string& fallback) {
+  const auto& data = connection->request_data();
+  if (!data.is_object()) return fallback;
+  auto* v = data.as_object().if_contains("system_prompt");
+  if (!v || !v->is_string() || v->as_string().empty() || v->as_string().size() > 4000) return fallback;
+  return std::string(v->as_string());
+}
+
 /// Loaded once, shared by all sessions.
 struct Models {
   std::shared_ptr<LlamaCppModel> llm;
@@ -48,9 +58,11 @@ Awaitable<void> run_session(std::shared_ptr<SmallWebRTCConnection> connection, M
   // The segmented STT needs VAD frames from ahead of it.
   auto vad = std::make_shared<VADProcessor>(std::make_shared<SileroVADAnalyzer>());
   auto stt = std::make_shared<WhisperCppSTTService>(WhisperCppSTTOptions{.model = models.stt});
-  LLMServiceOptions llm_options{.system_instruction =
-                                    "You are a helpful assistant in a voice conversation. Keep your answers short and "
-                                    "don't use special characters, since they will be spoken."};
+  LLMServiceOptions llm_options{
+      .system_instruction = requested_system_prompt(connection,
+                                                    "You are a helpful assistant in a voice conversation. Keep your "
+                                                    "answers short and don't use special characters, since they "
+                                                    "will be spoken.")};
   auto llm = std::make_shared<LlamaCppLLMService>(LlamaCppLLMOptions{.model = models.llm, .llm = llm_options});
   auto tts = std::make_shared<OpenAITTSService>(OpenAITTSOptions{
       .base_url = env("TTS_BASE_URL", "http://localhost:8000/v3"),

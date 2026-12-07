@@ -7,6 +7,7 @@
 #include "pipecat/services/cartesia/tts.hpp"
 #include "pipecat/services/deepgram/stt.hpp"
 #include "pipecat/services/elevenlabs/stt.hpp"
+#include "pipecat/services/haru/speech.hpp"
 #include "pipecat/testing/mock_websocket_server.hpp"
 #include "pipecat/testing/utils.hpp"
 
@@ -144,6 +145,34 @@ BOOST_AUTO_TEST_CASE(deepgram_stt_reconnects_on_demand_when_audio_arrives_after_
       handler));
   BOOST_REQUIRE_EQUAL(connections.size(), 2u);
   BOOST_TEST(connections[1].messages.size() >= 1u);
+}
+
+BOOST_AUTO_TEST_CASE(haru_speech_sends_its_settings_and_turns_the_transcript_into_frames) {
+  auto handler = [](const std::string& message) -> std::vector<std::string> {
+    auto msg = json::parse(message).as_object();
+    if (!msg.contains("speak_first")) return {};
+    return {R"({"type":"ready"})", R"({"type":"text","text":" Hello"})", R"({"type":"text","text":""})",
+            R"({"type":"text","text":" there."})"};
+  };
+  HaruSpeechOptions options;
+  options.session["speak_first"] = true;
+  options.session["preset"] = "Language practice partner";
+  auto [result, connections] = run_sync(run_with_server<HaruSpeechService>(
+      options, {audio(), wait_until_frame([](const RunTestResult& r) { return count_of<TTSTextFrame>(r.down) >= 1; })},
+      handler));
+  BOOST_REQUIRE_EQUAL(connections.size(), 1u);
+  BOOST_REQUIRE_GE(connections[0].messages.size(), 1u);
+  auto settings = json::parse(connections[0].messages[0]).as_object();
+  BOOST_TEST(settings.at("speak_first").as_bool());
+  BOOST_TEST(settings.at("preset").as_string() == "Language practice partner");
+  BOOST_TEST(connections[0].closed);
+  BOOST_REQUIRE_EQUAL(count_of<TTSTextFrame>(result.down), 1u);  // the pieces make one frame
+  for (auto& f : result.down)
+    if (auto* t = frame_cast<TTSTextFrame>(f)) {
+      BOOST_TEST(t->text == "Hello there.");  // the pieces make one sentence
+      BOOST_TEST(t->text_type == TextType::SENTENCE);
+    }
+  BOOST_TEST(count_of<InputAudioRawFrame>(result.down) == 0u);  // the user's audio ends at the service
 }
 
 BOOST_AUTO_TEST_SUITE_END()

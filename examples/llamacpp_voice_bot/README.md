@@ -65,13 +65,14 @@ WHISPER_MODEL=$HOME/models/ggml-base.en.bin LLAMA_MODEL=$HOME/models/qwen2.5-1.5
 
 ## 4. Open the client
 
-The client page is shared with `ovms_voice_bot`. From the repository root:
+The client is the web app in `web/`, built on [Pipecat UI](https://github.com/pipecat-ai/pipecat-ui) (Node 22 or
+newer). Its prompt panel sets the system prompt for the next session. From the repository root:
 
 ```bash
-python3 -m http.server 8080 --bind 127.0.0.1 --directory examples/ovms_voice_bot
+cd web && npm install && npm run dev
 ```
 
-Open <http://localhost:8080/client.html>, click **Connect** and allow the microphone. The bot listens on localhost port
+Open <http://localhost:3700>, click **Connect** and allow the microphone. The bot listens on localhost port
 7860 only. It has no authentication and accepts any web origin, so stop it when you are done.
 
 ## Settings
