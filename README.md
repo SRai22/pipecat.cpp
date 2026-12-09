@@ -16,9 +16,12 @@ Requires CMake 3.24+ and a C++20 compiler (MSVC 2022, GCC 13+/14, Clang 18).
 Windows (dependencies from [vcpkg](https://vcpkg.io), declared in `vcpkg.json`; needs `VCPKG_ROOT` set):
 
 ```bash
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
 cmake --build build --config Release
 ```
+
+The `x64-windows-static-md` triplet matters: the default `x64-windows` builds Boost as DLLs, and its JSON headers
+then `dllimport` symbols this header-only build does not have.
 
 To use a prebuilt tree instead (`Boost/`, `OpenSSL/` and `zlib/` folders, VC17 x64), pass
 `-DPIPECAT_THIRDPARTY_DIR=<root>`.
