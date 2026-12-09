@@ -1,7 +1,7 @@
 name: Docker
 
 # On a version tag, build the WebSocket voice bot image natively on amd64 and arm64 (no emulation) and
-# publish one multi-arch image to ghcr.io/<owner>/pipecat-cpp. The arm64 image runs on a Raspberry Pi 4/5 and a Jetson.
+# publish one multi-arch image to ghcr.io/<owner>/<repo> (ghcr.io/srai22/pipecat.cpp). The arm64 image runs on a Raspberry Pi 4/5 and a Jetson.
 on:
   push:
     tags: ['v*']
