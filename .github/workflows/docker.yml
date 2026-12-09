@@ -1,0 +1,48 @@
+name: Docker
+
+# On a version tag, build the WebSocket voice bot image natively on amd64 and arm64 (no emulation) and
+# publish one multi-arch image to ghcr.io/<owner>/pipecat-cpp. The arm64 image runs on a Raspberry Pi 4/5 and a Jetson.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - {os: ubuntu-24.04,     arch: amd64}
+          - {os: ubuntu-24.04-arm, arch: arm64}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push
+        run: |
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          docker build -f docker/Dockerfile -t "$image:${GITHUB_REF_NAME}-${{ matrix.arch }}" .
+          docker push "$image:${GITHUB_REF_NAME}-${{ matrix.arch }}"
+
+  manifest:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish the multi-arch tag
+        run: |
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          tags="-t $image:${GITHUB_REF_NAME}"
+          [[ "$GITHUB_REF_NAME" == *-* ]] || tags="$tags -t $image:latest"
+          docker buildx imagetools create $tags "$image:${GITHUB_REF_NAME}-amd64" "$image:${GITHUB_REF_NAME}-arm64"
