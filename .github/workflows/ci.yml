@@ -62,7 +62,7 @@ jobs:
           ./venv/bin/python tests/interop/aiortc_client.py http://localhost:7860
 
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
