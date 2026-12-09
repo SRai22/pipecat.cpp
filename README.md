@@ -95,6 +95,20 @@ Mismatches fail at build time rather than at runtime:
 
 `tests/package_consumer` builds `hello_pipeline` against an installed package (CI runs it).
 
+### Prebuilt release archives
+
+Each [GitHub Release](https://github.com/SRai22/pipecat.cpp/releases) has static-library archives for Linux x86_64,
+macOS arm64 and Windows x64, each with a `.sha256` file. Unpack one and point `CMAKE_PREFIX_PATH` at it.
+
+An archive only works with the **exact Boost version it was built with**, because pipecat's headers expose Boost
+types (`boost::json`, Asio, Beast) and the compiled library has them built in. The version is in
+`lib/cmake/pipecat/pipecatConfig.cmake` (`_pipecat_boost_version`); `find_package` fails with a clear message
+on any other. Linux and macOS archives also need OpenSSL 3 or newer from the system. If your Boost differs, build
+pipecat from source against it (the Build section above), then install that.
+
+Linux archives are built on Ubuntu 24.04 (Boost 1.83, OpenSSL 3.0, g++-14); macOS and Windows archives use the
+Boost that Homebrew and vcpkg ship at build time, so their versions move between releases.
+
 In a shared build, frames and bus messages can cross module boundaries. Each class has an out-of-line
 first virtual function (the key function), so its vtable and `type_info` live in the pipecat library, and
 `frame_cast` agrees in every module. A static pipecat linked into several modules still gives each module
