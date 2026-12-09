@@ -1,8 +1,11 @@
 name: CI
 
+# Documentation and web-client changes do not build anything (the web client has no CI of its own). Tag pushes ignore the path filter, so releases still run CI.
 on:
   push:
+    paths-ignore: ['**.md', 'LICENSE', 'docs/**', 'web/**']
   pull_request:
+    paths-ignore: ['**.md', 'LICENSE', 'docs/**', 'web/**']
 
 permissions:
   contents: read
