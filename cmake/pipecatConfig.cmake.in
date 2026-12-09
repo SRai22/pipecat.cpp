@@ -60,7 +60,8 @@ if(@PIPECAT_WITH_ONNXRUNTIME@)
         IMPORTED_IMPLIB "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/onnxruntime.lib"
         IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_BINDIR@/onnxruntime.dll")
     else()
-      file(GLOB _pipecat_ort "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/libonnxruntime.so")
+      file(GLOB _pipecat_ort "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/libonnxruntime.so"
+                             "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/libonnxruntime.dylib")
       set_target_properties(pipecat_onnxruntime PROPERTIES IMPORTED_LOCATION "${_pipecat_ort}")
     endif()
   endif()

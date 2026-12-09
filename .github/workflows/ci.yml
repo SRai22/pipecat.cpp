@@ -106,6 +106,6 @@ jobs:
         run: |
           cmake -S tests/package_consumer -B build-consumer -G "Visual Studio 17 2022" -A x64 \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md \
-            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/pipecat"
+            -DVCPKG_INSTALLED_DIR="$PWD/build/vcpkg_installed" -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/pipecat"
           cmake --build build-consumer --config Release
-          ./build-consumer/Release/consumer.exe
+          PATH="$RUNNER_TEMP/pipecat/bin:$PATH" ./build-consumer/Release/consumer.exe
