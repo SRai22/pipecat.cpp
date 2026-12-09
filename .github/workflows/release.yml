@@ -75,4 +75,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes \
+            --notes "Static-library archives. Each needs the exact Boost version it was built with (see \`_pipecat_boost_version\` in \`lib/cmake/pipecat/pipecatConfig.cmake\`); with another Boost, build from source. See the README, \"Prebuilt release archives\"." \
             --title "$GITHUB_REF_NAME" $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease)
