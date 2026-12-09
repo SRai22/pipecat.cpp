@@ -6,4 +6,31 @@ before 1.0 may change the API and ABI between minor releases.
 ## [Unreleased]
 
 ## [0.1.0]
-- First public release.
+
+First public release: a C++20 port of [Pipecat](https://github.com/pipecat-ai/pipecat) (core parity target:
+Python 1.17.0). The API and ABI may change between minor versions until 1.0.
+
+### Core
+- Frames, `FrameProcessor`, `Pipeline`, `ParallelPipeline`, bus, `PipelineWorker` and `WorkerRunner`, on Boost.Asio coroutines.
+- LLM context and aggregators, user turn strategies, interruptions, VAD, and function calling (parallel and
+  async calls, cancellation, timeouts). `ServiceSwitcher` with failover; WebSocket reconnect and keepalive.
+- RTVI processor and observer; metrics and observers; audio buffer recording.
+
+### Services
+- LLM: OpenAI, Anthropic, Google Gemini, and llama.cpp in-process (opt-in).
+- STT: Deepgram, ElevenLabs, OpenAI, and whisper.cpp in-process (opt-in).
+- TTS: Cartesia, ElevenLabs, OpenAI. Haru speech service (via a websocket sidecar).
+- Silero VAD, Smart Turn v3.2 and backchannel detection through ONNX Runtime; models are downloaded
+  from Hugging Face at configure time and verified by SHA256.
+
+### Transports
+- WebSocket server (protobuf and Twilio serializers), local audio (miniaudio), loopback, and SmallWebRTC (opt-in).
+- Optional OpenCV image processing and `VideoCaptureProcessor` (opt-in).
+
+### Examples and clients
+- WebSocket, local, SmallWebRTC, vision, OVMS, llama.cpp and Haru voice bots, plus a Pipecat web client under `web/`.
+
+### Build and release
+- CMake package (`find_package(pipecat)`), static by default, shared optional. CI on Linux (g++-14), macOS and Windows.
+- Release archives for Linux x86_64, macOS arm64 and Windows x64, with SHA256 sums.
+- `docker/Dockerfile` for the WebSocket voice bot on amd64 and arm64 (Raspberry Pi 4/5, Jetson).
