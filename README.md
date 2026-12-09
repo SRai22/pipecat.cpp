@@ -16,9 +16,12 @@ Requires CMake 3.24+ and a C++20 compiler (MSVC 2022, GCC 13+/14, Clang 18).
 Windows (dependencies from [vcpkg](https://vcpkg.io), declared in `vcpkg.json`; needs `VCPKG_ROOT` set):
 
 ```bash
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
 cmake --build build --config Release
 ```
+
+The `x64-windows-static-md` triplet matters: the default `x64-windows` builds Boost as DLLs, and its JSON headers
+then `dllimport` symbols this header-only build does not have.
 
 To use a prebuilt tree instead (`Boost/`, `OpenSSL/` and `zlib/` folders, VC17 x64), pass
 `-DPIPECAT_THIRDPARTY_DIR=<root>`.
@@ -119,6 +122,25 @@ params.user_turn_strategies.start = {std::make_shared<BackchannelUserTurnStartSt
 It runs [pipecat-ai/backchannel-detector](https://huggingface.co/pipecat-ai/backchannel-detector) (English only;
 needs `PIPECAT_WITH_ONNXRUNTIME`) on echo-cancelled input audio, with VAD (an analyzer on the aggregator, or a `VADProcessor` ahead of it).
 `on_user_backchannel` reports what it held back.
+
+## Tool calling
+
+Describe a function with a `FunctionSchema`, register a handler on the LLM service, and put the schema in the
+context's `ToolsSchema`. When the model calls it, the handler runs and reports its result through
+`result_callback`; the model then continues with that result. This works with the OpenAI, Anthropic, Google and
+llama.cpp services. The full program is `examples/websocket_voice_bot/main.cpp`.
+
+```cpp
+llm->register_function("get_current_time", [](FunctionCallParams& p) -> Awaitable<void> {
+  co_await p.result_callback(json::object{{"time", time_now_iso8601()}}, std::nullopt);
+});
+FunctionSchema time_fn{.name = "get_current_time", .description = "Get the current UTC time."};
+auto context = std::make_shared<LLMContext>(json::array{}, std::make_shared<ToolsSchema>(std::vector{time_fn}));
+```
+
+Arguments arrive in `p.arguments` (a `boost::json::object`); declare them in the schema's `properties` and
+`required`. A `handler` set on the schema is registered automatically. Calls from one response run in parallel by
+default (`LLMServiceOptions`). `cancel_on_interruption`, `timeout_secs` and `cancellable_by_llm` control long-running calls.
 
 ## Dependencies
 

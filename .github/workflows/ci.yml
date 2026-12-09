@@ -10,102 +10,102 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        compiler: [g++-14, clang++-18]
-        shared: ['OFF']
-        include:
-          - compiler: g++-14
-            shared: 'ON'
+    env:
+      CXX: g++-14
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y libboost-all-dev libssl-dev ninja-build g++-14 clang-18
+        run: sudo apt-get update && sudo apt-get install -y libboost-all-dev libssl-dev libopencv-dev ninja-build g++-14
       - name: Configure
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} \
-            -DPIPECAT_BUILD_SHARED=${{ matrix.shared }}
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure
       # A key function puts a frame's type_info in one object file; without it every user has a weak copy.
       - name: Frame type_info has one home
-        if: matrix.shared == 'OFF'
         run: |
           n=$(nm -C --defined-only build/libpipecat.a | grep -c "typeinfo for pipecat::[^:]*::TextFrame$" || true)
           echo "objects defining typeinfo for TextFrame: $n"
           test "$n" -eq 1
-      - name: Frame type_info is exported (sanity check)
-        if: matrix.shared == 'ON'
-        run: nm -C -D --defined-only build/libpipecat.so | grep "typeinfo for pipecat::[^:]*::TextFrame$"
       - name: Install
         run: cmake --install build --prefix ${{ runner.temp }}/pipecat
       - name: Build against the installed package
         run: |
           cmake -S tests/package_consumer -B build-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DCMAKE_PREFIX_PATH=${{ runner.temp }}/pipecat
+            -DCMAKE_PREFIX_PATH=${{ runner.temp }}/pipecat
+          cmake --build build-consumer
+          ./build-consumer/consumer
+      # The shared library must export the frame type_info.
+      - name: Shared build
+        run: |
+          cmake -S . -B build-shared -G Ninja -DCMAKE_BUILD_TYPE=Release -DPIPECAT_BUILD_SHARED=ON
+          cmake --build build-shared
+          ctest --test-dir build-shared --output-on-failure
+          nm -C -D --defined-only build-shared/libpipecat.so | grep "typeinfo for pipecat::[^:]*::TextFrame$"
+      # OpenCV image code and the SmallWebRTC transport (libdatachannel and Opus are fetched and built static).
+      # The installed package carries neither, so this build is tested but not installed.
+      - name: OpenCV and WebRTC build
+        run: |
+          cmake -S . -B build-full -G Ninja -DCMAKE_BUILD_TYPE=Release -DPIPECAT_WITH_OPENCV=ON -DPIPECAT_WITH_WEBRTC=ON
+          cmake --build build-full
+          ctest --test-dir build-full --output-on-failure
+          # The optional cases are compiled out without the flags; make sure they were built and run.
+          tests=$(find build-full -name pipecat_tests -type f | head -n 1)
+          "$tests" --list_content 2>&1 | grep -q capture_pushes_every_frame_of_an_image_sequence
+          "$tests" --list_content 2>&1 | grep -q audio_and_messages_make_the_round_trip
+      - name: Interop with aiortc
+        run: |
+          python3 -m venv venv && ./venv/bin/pip install aiortc numpy
+          ./build-full/examples/example_smallwebrtc_voice_bot --echo &
+          sleep 3
+          ./venv/bin/python tests/interop/aiortc_client.py http://localhost:7860
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          brew install boost openssl@3 ninja
+          echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Install
+        run: cmake --install build --prefix ${{ runner.temp }}/pipecat
+      - name: Build against the installed package
+        run: |
+          cmake -S tests/package_consumer -B build-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH=${{ runner.temp }}/pipecat
           cmake --build build-consumer
           ./build-consumer/consumer
 
-  # The image-processing code that needs OpenCV (encoding, resizing, cv::Mat frames, VideoCaptureProcessor).
-  # The installed package does not require OpenCV, so this job builds and tests but does not install.
-  linux-opencv:
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        compiler: [g++-14, clang++-18]
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
-      - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y libboost-all-dev libssl-dev libopencv-dev ninja-build g++-14 clang-18
+      # vcpkg is preinstalled on the runner; vcpkg.json pulls Boost and OpenSSL at configure time.
       - name: Configure
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} \
-            -DPIPECAT_WITH_OPENCV=ON
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
       - name: Build
-        run: cmake --build build
+        run: cmake --build build --config Release
       - name: Test
-        run: ctest --test-dir build --output-on-failure
-      # The OpenCV cases are compiled out without PIPECAT_WITH_OPENCV; make sure they were really built and run.
-      - name: OpenCV tests are part of the suite
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Install
+        run: cmake --install build --config Release --prefix "$RUNNER_TEMP/pipecat"
+      - name: Build against the installed package
         run: |
-          tests=$(find build -name pipecat_tests -type f | head -n 1)
-          "$tests" --list_content 2>&1 | grep -q capture_pushes_every_frame_of_an_image_sequence
-          "$tests" --run_test=image,video
-
-  # The SmallWebRTC transport: libdatachannel and Opus are fetched and built static. The installed package
-  # does not carry them, so this job builds and tests but does not install. The interop step connects aiortc,
-  # the stack upstream Pipecat uses, to the echo example.
-  linux-webrtc:
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        compiler: [g++-14, clang++-18]
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y libboost-all-dev libssl-dev ninja-build g++-14 clang-18
-      - name: Configure
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} \
-            -DPIPECAT_WITH_WEBRTC=ON
-      - name: Build
-        run: cmake --build build
-      - name: Test
-        run: ctest --test-dir build --output-on-failure
-      # The WebRTC cases are compiled out without PIPECAT_WITH_WEBRTC; make sure they were really built and run.
-      - name: WebRTC tests are part of the suite
-        run: |
-          tests=$(find build -name pipecat_tests -type f | head -n 1)
-          "$tests" --list_content 2>&1 | grep -q audio_and_messages_make_the_round_trip
-      - name: Interop with aiortc
-        if: matrix.compiler == 'g++-14'
-        run: |
-          python3 -m venv venv && ./venv/bin/pip install aiortc numpy
-          ./build/examples/example_smallwebrtc_voice_bot --echo &
-          sleep 3
-          ./venv/bin/python tests/interop/aiortc_client.py http://localhost:7860
+          cmake -S tests/package_consumer -B build-consumer -G "Visual Studio 17 2022" -A x64 \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md \
+            -DVCPKG_INSTALLED_DIR="$PWD/build/vcpkg_installed" -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/pipecat"
+          cmake --build build-consumer --config Release
+          PATH="$RUNNER_TEMP/pipecat/bin:$PATH" ./build-consumer/Release/consumer.exe
