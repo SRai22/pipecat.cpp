@@ -123,6 +123,25 @@ It runs [pipecat-ai/backchannel-detector](https://huggingface.co/pipecat-ai/back
 needs `PIPECAT_WITH_ONNXRUNTIME`) on echo-cancelled input audio, with VAD (an analyzer on the aggregator, or a `VADProcessor` ahead of it).
 `on_user_backchannel` reports what it held back.
 
+## Tool calling
+
+Describe a function with a `FunctionSchema`, register a handler on the LLM service, and put the schema in the
+context's `ToolsSchema`. When the model calls it, the handler runs and reports its result through
+`result_callback`; the model then continues with that result. This works with the OpenAI, Anthropic, Google and
+llama.cpp services. The full program is `examples/websocket_voice_bot/main.cpp`.
+
+```cpp
+llm->register_function("get_current_time", [](FunctionCallParams& p) -> Awaitable<void> {
+  co_await p.result_callback(json::object{{"time", time_now_iso8601()}}, std::nullopt);
+});
+FunctionSchema time_fn{.name = "get_current_time", .description = "Get the current UTC time."};
+auto context = std::make_shared<LLMContext>(json::array{}, std::make_shared<ToolsSchema>(std::vector{time_fn}));
+```
+
+Arguments arrive in `p.arguments` (a `boost::json::object`); declare them in the schema's `properties` and
+`required`. A `handler` set on the schema is registered automatically. Calls from one response run in parallel by
+default (`LLMServiceOptions`). `cancel_on_interruption`, `timeout_secs` and `cancellable_by_llm` control long-running calls.
+
 ## Dependencies
 
 | Need | Library |
