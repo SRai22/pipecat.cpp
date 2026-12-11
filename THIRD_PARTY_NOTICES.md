@@ -22,6 +22,7 @@ license texts of the parts you linked.
 | [plog](https://github.com/SergiusTheBest/plog) (with libdatachannel) | Logging | MIT |
 | [nlohmann/json](https://github.com/nlohmann/json) (with libdatachannel) | JSON | MIT |
 | [Opus](https://github.com/xiph/opus) (optional) | WebRTC audio | BSD 3-Clause |
+| [Piper](https://github.com/OHF-Voice/piper1-gpl) (optional, separate process, `scripts/pi`) | Text to speech on a Raspberry Pi | GPL-3.0; each voice has its own license |
 
 MPL-2.0 (libdatachannel, libjuice): a binary that links them must say where their source is. It is at the links
 above, at the version set in `cmake/PipecatDependencies.cmake`; this project does not modify it.

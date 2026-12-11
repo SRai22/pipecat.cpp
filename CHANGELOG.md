@@ -6,6 +6,8 @@ before 1.0 may change the API and ABI between minor releases.
 ## [Unreleased]
 
 ### Added
+- Raspberry Pi setup in `scripts/pi/`: `docker/Dockerfile.llamacpp-bot` (CPU bot image for a Pi 4/5), Piper text to speech behind an
+  OpenAI-style server, systemd user services for it and the web UI, and a run script. See `scripts/pi/README.md`.
 - `logger::set_sink`: send log messages to a host's logger instead of stderr (for example to redact or route
   them). Once it returns, the previous sink is not running, so a host can clear it before tearing down.
 
