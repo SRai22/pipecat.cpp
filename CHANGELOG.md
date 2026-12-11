@@ -5,6 +5,13 @@ before 1.0 may change the API and ABI between minor releases.
 
 ## [Unreleased]
 
+### Added
+- `logger::set_sink`: send log messages to a host's logger instead of stderr (for example to redact or route
+  them). Once it returns, the previous sink is not running, so a host can clear it before tearing down.
+
+### Fixed
+- `logger::set_level` is safe to call while other threads log (the level is now atomic).
+
 ## [0.1.0]
 
 First public release: a C++20 port of [Pipecat](https://github.com/pipecat-ai/pipecat) (core parity target:

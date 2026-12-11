@@ -28,6 +28,7 @@ add_executable(pipecat_tests
   test_turn_classifier.cpp
   test_wake_phrase.cpp
   test_turn_completion.cpp
+  test_logger.cpp
   test_loopback_transport.cpp
   test_multipart.cpp
   test_network.cpp
