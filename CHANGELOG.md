@@ -6,6 +6,7 @@ before 1.0 may change the API and ABI between minor releases.
 ## [Unreleased]
 
 ### Added
+- `VideoCaptureOptions::loop` restarts a file or image sequence when it ends, for a demo that should not stop.
 - Raspberry Pi setup in `scripts/pi/`: `docker/Dockerfile.llamacpp-bot` (CPU bot image for a Pi 4/5), Piper text to speech behind an
   OpenAI-style server, systemd user services for it and the web UI, and a run script. See `scripts/pi/README.md`.
 - `logger::set_sink`: send log messages to a host's logger instead of stderr (for example to redact or route

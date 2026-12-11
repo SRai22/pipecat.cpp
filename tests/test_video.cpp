@@ -146,6 +146,21 @@ BOOST_AUTO_TEST_CASE(capture_pushes_every_frame_of_an_image_sequence) {
   }
 }
 
+BOOST_AUTO_TEST_CASE(capture_loops_a_file_when_asked) {
+  ImageSequence sequence(3);
+  VideoCaptureOptions options;
+  options.source = sequence.pattern();
+  options.framerate = std::nullopt;
+  options.loop = true;
+  auto capture = std::make_shared<VideoCaptureProcessor>(options);
+  auto result = run_sync(run_test(capture, {.frames_to_send = {std::make_shared<SleepFrame>(0.6)}}));
+
+  auto images = images_in(result);
+  BOOST_REQUIRE_GT(images.size(), 6u);  // 3 frames, then again from the start
+  for (size_t i = 0; i < images.size(); ++i)
+    BOOST_TEST(static_cast<int>(static_cast<unsigned char>(images[i]->image[0])) == static_cast<int>(i % 3));
+}
+
 BOOST_AUTO_TEST_CASE(capture_answers_an_image_request_with_the_next_frame) {
   ImageSequence sequence(60);  // long enough to still be running when the request arrives
   VideoCaptureOptions options;

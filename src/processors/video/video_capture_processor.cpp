@@ -105,13 +105,22 @@ Awaitable<void> VideoCaptureProcessor::read_loop(std::shared_ptr<Capture> captur
   bool sequence = paced && std::get<std::string>(options_.source).find('%') != std::string::npos;
   double fps = sequence ? 25 : capture->cap.get(cv::CAP_PROP_FPS);
   if (fps <= 0) fps = 25;
+  bool read_since_restart = false;
   while (true) {
     cv::Mat mat = co_await to_thread([capture] {
       cv::Mat m;
       if (!capture->cap.read(m)) m.release();
       return m;
     });
-    if (mat.empty()) break;
+    if (mat.empty()) {
+      bool restarted = false;
+      if (options_.loop && paced && read_since_restart)
+        restarted = co_await to_thread([capture] { return capture->cap.set(cv::CAP_PROP_POS_FRAMES, 0); });
+      if (!restarted) break;
+      read_since_restart = false;
+      continue;
+    }
+    read_since_restart = true;
 
     auto decision = sampler_.sample(monotonic_secs());
     if (decision.due) {

@@ -25,6 +25,9 @@ struct VideoCaptureOptions {
   /// Set as the frames' `transport_source`, and the `video_source` a request must name (or leave empty).
   std::string video_source = "camera";
   std::optional<std::string> name;
+  /// Start a file or image sequence again when it ends, for a demo that should not stop. Ignored for a camera or a
+  /// stream; a source that yields no frame after a restart still ends.
+  bool loop = false;
 };
 
 /// Reads frames with `cv::VideoCapture` on a worker thread from the `StartFrame` on and pushes them
