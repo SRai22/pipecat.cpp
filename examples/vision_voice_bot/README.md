@@ -83,6 +83,27 @@ Open <http://localhost:3700>, click **Connect**, allow the microphone and ask "W
 camera is on while a client is connected. The bot listens on localhost only and has no authentication, so stop it when
 you are done.
 
+## See what the bot sees
+
+While a client is connected, the bot serves its frames as an MJPEG stream at `http://127.0.0.1:7861/stream.mjpg` (one
+frame at `/snapshot.jpg`), on loopback only. The web UI shows it in a **camera** panel above the transcript, on port 7861
+of the host in its start endpoint, so forward that port too when the bot is on another machine:
+
+```bash
+ssh -L 7860:127.0.0.1:7860 -L 7861:127.0.0.1:7861 <user>@<bot-host>
+```
+
+For a repeatable demo, play a video file instead of a camera: `CAMERA=/path/to/clip.mp4`. It loops, at the file's own
+frame rate. Use a clip you have the right to show; a street or office scene with people works best.
+
+### An object detector (optional)
+
+Set `YOLO_URL` to an HTTP endpoint that takes a JPEG in a POST body and answers
+`{"width": W, "detections": [{"label": "person", "x": 10, "y": 20, "w": 50, "h": 90, "confidence": 0.9}, ...]}` (pixels in the
+sent frame). The boxes are drawn on the stream, and the findings ("2 persons (left, middle), 1 laptop (right)") are
+added to each question, which makes the model's counts and positions more reliable. If a trigger-happy detector
+reports an object that is not there, the model may repeat it. Without `YOLO_URL` the stream shows the plain video.
+
 ## Settings
 
 | Variable | Default |
@@ -90,6 +111,10 @@ you are done.
 | `WHISPER_MODEL` | required: a `ggml-*.bin` file |
 | `VLM_BASE_URL` | `http://localhost:8002/v1` (any OpenAI-compatible server with a vision model) |
 | `CAMERA` | `0` (a camera index, a video file or a stream URL) |
+| `CAMERA_FPS` | `10` (frames per second taken from the source; the model always uses the newest one) |
+| `CAMERA_LOOP` | `1` (a video file starts again when it ends; `0` plays it once) |
+| `STREAM_PORT` | `7861` (the camera stream below; `0` turns it off) |
+| `YOLO_URL` | unset (an object detector's `/detect` URL; see below) |
 | `TTS_BASE_URL` | `http://localhost:8000/v3` |
 | `TTS_MODEL` | `OpenVINO/Kokoro-82M-int8-ov` |
 | `TTS_VOICE` | `af_heart` |

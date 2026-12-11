@@ -3,6 +3,7 @@ import {
   PipecatClientProvider,
   usePipecatClientTransportState,
 } from "@pipecat-ai/client-react";
+import { CameraPanel } from "@/components/demo/camera-panel";
 import { Panel } from "@/components/demo/panel";
 import {
   PromptPanel,
@@ -168,6 +169,7 @@ function Session({
         </Panel>
         {desktop && (
           <div className="flex min-h-0 flex-col gap-5">
+            {live && <CameraPanel endpoint={endpoint} />}
             <Panel title="transcript" className="flex min-h-0 flex-1 flex-col">
               <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pt-5 pb-4">
                 <Conversation />

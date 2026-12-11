@@ -6,6 +6,8 @@ before 1.0 may change the API and ABI between minor releases.
 ## [Unreleased]
 
 ### Added
+- `vision_voice_bot` streams its camera frames, with an optional object detector's boxes drawn on them, as MJPEG on port 7861,
+  and the web UI shows them in a camera panel. `CAMERA=clip.mp4` (a looping file) makes a repeatable demo.
 - `VideoCaptureOptions::loop` restarts a file or image sequence when it ends, for a demo that should not stop.
 - Raspberry Pi setup in `scripts/pi/`: `docker/Dockerfile.llamacpp-bot` (CPU bot image for a Pi 4/5), Piper text to speech behind an
   OpenAI-style server, systemd user services for it and the web UI, and a run script. See `scripts/pi/README.md`.

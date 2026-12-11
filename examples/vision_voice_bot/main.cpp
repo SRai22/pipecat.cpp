@@ -1,13 +1,30 @@
-// A voice bot that can see: ask about what is in front of this computer's camera and it answers aloud.
-// browser mic -> whisper.cpp (in this process) -> SmolVLM2 with the camera frame (llama-server) -> Kokoro -> browser.
+// A voice bot that can see: ask about what is in front of this computer's camera (or a looping video file) and it
+// answers aloud. browser mic -> whisper.cpp (in this process) -> a vision model with the camera frame (llama-server) ->
+// text to speech -> browser. The frames, with the object detector's boxes drawn on them, are also served as an MJPEG
+// stream for the web UI: http://127.0.0.1:7861/stream.mjpg (and /snapshot.jpg).
 //
-// Environment: WHISPER_MODEL (a ggml-*.bin file) is required; VLM_BASE_URL, CAMERA (an index, file or URL), TTS_BASE_URL,
-// TTS_MODEL, TTS_VOICE and BOT_PORT are optional. README.md here starts the servers.
+// Environment: WHISPER_MODEL (a ggml-*.bin file) is required. Optional: VLM_BASE_URL, YOLO_URL (a /detect endpoint: its
+// findings are drawn on the stream and added to each question), CAMERA (an index, file or URL), CAMERA_FPS (frames per
+// second taken from it, default 10), CAMERA_LOOP (0 plays a file once), STREAM_PORT (0 turns the stream off, default
+// 7861), TTS_BASE_URL, TTS_MODEL, TTS_VOICE and BOT_PORT. README.md here starts the servers.
 // Needs a build with -DPIPECAT_WITH_WEBRTC=ON -DPIPECAT_WITH_OPENCV=ON -DPIPECAT_WITH_WHISPER=ON.
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
+#include <functional>
+#include <mutex>
+#include <sstream>
 #include <iostream>
+#include <map>
+#include <optional>
 #include <stdexcept>
+#include <vector>
+
+#include <boost/json.hpp>
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include "pipecat/audio/vad/silero.hpp"
 #include "pipecat/pipeline/pipeline.hpp"
@@ -21,6 +38,8 @@
 #include "pipecat/transports/smallwebrtc/http_server.hpp"
 #include "pipecat/transports/smallwebrtc/transport.hpp"
 #include "pipecat/utils/image.hpp"
+#include "pipecat/utils/image_cv.hpp"
+#include "pipecat/utils/network.hpp"
 #include "pipecat/workers/runner.hpp"
 
 using namespace pipecat;
@@ -32,11 +51,152 @@ std::string env(const char* name, const char* fallback = "") {
   return v ? v : fallback;
 }
 
+/// "2 persons (left, middle), 1 laptop (right)" from the detector's JSON reply; empty when it saw nothing.
+std::string summarize_detections(const boost::json::value& reply) {
+  const auto& o = reply.as_object();
+  const double width = std::max(1.0, o.at("width").to_number<double>());
+  static const char* const thirds[] = {"left", "middle", "right"};
+  std::map<std::string, std::vector<std::string>> places;
+  for (const auto& d : o.at("detections").as_array()) {
+    const auto& det = d.as_object();
+    const double centre = det.at("x").to_number<double>() + det.at("w").to_number<double>() / 2;
+    places[std::string(det.at("label").as_string())].push_back(thirds[std::clamp(int(centre * 3 / width), 0, 2)]);
+  }
+  std::string out;
+  for (const auto& [label, where] : places) {
+    std::string name = label;
+    std::replace(name.begin(), name.end(), '_', ' ');
+    out += (out.empty() ? "" : ", ") + std::to_string(where.size()) + " " + name + (where.size() > 1 ? "s" : "") + " (";
+    for (size_t i = 0; i < where.size(); ++i) out += (i ? ", " : "") + where[i];
+    out += ")";
+  }
+  return out;
+}
+
+struct Box {
+  std::string label;
+  int x, y, w, h;
+  double confidence;
+};
+
+/// What the camera sees now, shared by the pipeline and the stream server: the newest frame with the detector's
+/// boxes drawn on it (as JPEG), and the detector's latest findings.
+class Scene {
+ public:
+  void publish(std::string jpeg) {
+    std::lock_guard lock(mutex_);
+    jpeg_ = std::move(jpeg);
+    ++seq_;
+  }
+  std::pair<std::string, uint64_t> latest() const {
+    std::lock_guard lock(mutex_);
+    return {jpeg_, seq_};
+  }
+  void set_detections(std::vector<Box> boxes, std::string summary) {
+    std::lock_guard lock(mutex_);
+    boxes_ = std::move(boxes);
+    summary_ = std::move(summary);
+    detected_at_ = std::chrono::steady_clock::now();
+  }
+  std::vector<Box> boxes() const {
+    std::lock_guard lock(mutex_);
+    return fresh() ? boxes_ : std::vector<Box>{};
+  }
+  /// The detector's findings, or nullopt when it has not answered lately (not configured, or down).
+  std::optional<std::string> findings() const {
+    std::lock_guard lock(mutex_);
+    if (!fresh()) return std::nullopt;
+    return summary_;
+  }
+
+ private:
+  bool fresh() const {
+    return detected_at_ && std::chrono::steady_clock::now() - *detected_at_ < std::chrono::seconds(3);
+  }
+  mutable std::mutex mutex_;
+  std::string jpeg_;
+  uint64_t seq_ = 0;
+  std::vector<Box> boxes_;
+  std::string summary_;
+  std::optional<std::chrono::steady_clock::time_point> detected_at_;
+};
+
+/// Sends a frame to the detector and stores what it found. (A free coroutine: GCC 13 crashes on a co_await inside try
+/// in a member coroutine.) `busy` is cleared when it is done, so the caller keeps one request in flight.
+Awaitable<void> detect_into(std::shared_ptr<Scene> scene, std::string url, std::shared_ptr<UserImageRawFrame> image,
+                            std::shared_ptr<std::atomic<bool>> busy) {
+  auto encoded = co_await to_thread([image] { return encode_image(image->image, image->size, image->format); });
+  Headers headers;
+  headers.emplace_back("Content-Type", "image/jpeg");
+  try {
+    auto reply = co_await HttpClient::request("POST", std::move(url), std::move(headers), encoded.data, Seconds(5));
+    auto parsed = boost::json::parse(reply.body);
+    std::vector<Box> boxes;
+    for (const auto& d : parsed.as_object().at("detections").as_array()) {
+      const auto& det = d.as_object();
+      boxes.push_back({std::string(det.at("label").as_string()), int(det.at("x").to_number<double>()),
+                       int(det.at("y").to_number<double>()), int(det.at("w").to_number<double>()),
+                       int(det.at("h").to_number<double>()), det.at("confidence").to_number<double>()});
+    }
+    scene->set_detections(std::move(boxes), summarize_detections(parsed));
+  } catch (const std::exception& e) {
+    logger::warning("Object detector unavailable: {}", e.what());
+  }
+  *busy = false;
+}
+
+/// The frame with `boxes` drawn on it, as JPEG. Runs on a worker thread.
+std::string render(const UserImageRawFrame& image, const std::vector<Box>& boxes) {
+  cv::Mat view = image_view(image).clone();  // BGR: the capture's own order
+  for (const auto& b : boxes) {
+    const size_t h = std::hash<std::string>{}(b.label);
+    const cv::Scalar color(64 + h % 160, 64 + (h / 7) % 160, 64 + (h / 49) % 160);
+    cv::rectangle(view, {b.x, b.y, b.w, b.h}, color, 2);
+    std::string text = b.label + " " + std::to_string(int(b.confidence * 100)) + "%";
+    const cv::Point at(b.x, std::max(b.y - 6, 14));
+    cv::putText(view, text, at, cv::FONT_HERSHEY_SIMPLEX, 0.55, {0, 0, 0}, 3);
+    cv::putText(view, text, at, cv::FONT_HERSHEY_SIMPLEX, 0.55, color, 1);
+  }
+  std::vector<uchar> jpeg;
+  cv::imencode(".jpg", view, jpeg, {cv::IMWRITE_JPEG_QUALITY, 75});
+  return std::string(jpeg.begin(), jpeg.end());
+}
+
+/// Passes every frame on, and for each one publishes a copy with the detector's boxes drawn on it. With a detector,
+/// the newest frame is also sent to it (one request at a time); without one the stream shows the plain video.
+class WatchFrames : public FrameProcessor {
+ public:
+  WatchFrames(std::shared_ptr<Scene> scene, std::string detector_url)
+      : FrameProcessor({}, "WatchFrames"),
+        scene_(std::move(scene)),
+        detector_url_(std::move(detector_url)),
+        busy_(std::make_shared<std::atomic<bool>>(false)) {}
+
+  Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override {
+    co_await FrameProcessor::process_frame(frame, direction);
+    co_await push_frame(frame, direction);
+    auto image = frame_ptr_cast<UserImageRawFrame>(frame);
+    if (!image || image->format != "BGR") co_return;
+    if (!detector_url_.empty() && !busy_->exchange(true)) {
+      auto ex = co_await asio::this_coro::executor;
+      asio::co_spawn(ex, detect_into(scene_, detector_url_, image, busy_), asio::detached);
+    }
+    auto jpeg = co_await to_thread([image, boxes = scene_->boxes()] { return render(*image, boxes); });
+    scene_->publish(std::move(jpeg));
+  }
+
+ private:
+  std::shared_ptr<Scene> scene_;
+  std::string detector_url_;
+  std::shared_ptr<std::atomic<bool>> busy_;
+};
+
 /// Sends the model each question with the newest camera frame, and nothing from earlier turns: a small
-/// vision model does better so, and old images would otherwise be resent every turn.
+/// vision model does better so, and old images would otherwise be resent every turn. The detector's findings
+/// (from `scene`) are added when it is running.
 class AskAboutFrame : public FrameProcessor {
  public:
-  AskAboutFrame() : FrameProcessor({}, "AskAboutFrame") {}
+  explicit AskAboutFrame(std::shared_ptr<Scene> scene) : FrameProcessor({}, "AskAboutFrame"), scene_(std::move(scene)) {}
 
   Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override {
     co_await FrameProcessor::process_frame(frame, direction);
@@ -56,15 +216,98 @@ class AskAboutFrame : public FrameProcessor {
     auto question = standard_message_text(turn->context->messages().back().as_object());
     auto encoded = co_await to_thread(
         [image = latest_] { return encode_image(image->image, image->size, image->format); });
+    std::string text = question;
+    if (auto objects = scene_->findings())
+      text = "Object detector findings: " + (objects->empty() ? "nothing detected" : *objects) + ".\nQuestion: " + question;
     auto context = std::make_shared<LLMContext>();
-    context->add_message(LLMContext::create_image_message(encoded.data, encoded.mime_type, question));
-    logger::info("Asking about the camera: {}", question);
+    context->add_message(LLMContext::create_image_message(encoded.data, encoded.mime_type, text));
+    logger::info("Asking about the camera: {}", text);
     co_await push_frame(std::make_shared<LLMContextFrame>(context));
   }
 
  private:
+  std::shared_ptr<Scene> scene_;
   std::shared_ptr<UserImageRawFrame> latest_;
 };
+
+/// Writes `data` to the socket; the error, if any. (`data` is a parameter so that it lives as long as the write.)
+Awaitable<boost::system::error_code> write_all(asio::ip::tcp::socket& socket, std::string data) {
+  auto [ec, n] = co_await asio::async_write(socket, asio::buffer(data), asio::as_tuple(asio::use_awaitable));
+  co_return ec;
+}
+
+/// One HTTP client of the stream server: GET /stream.mjpg (multipart, until the client leaves) or /snapshot.jpg.
+Awaitable<void> stream_client(asio::ip::tcp::socket socket, std::shared_ptr<Scene> scene,
+                              std::shared_ptr<std::atomic<int>> clients) {
+  struct Count {  // at most 8 viewers at once
+    std::shared_ptr<std::atomic<int>> n;
+    ~Count() { --*n; }
+  } count{clients};
+  if (++*clients > 8) {
+    co_await write_all(socket, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    co_return;
+  }
+  asio::streambuf buf(8192);
+  auto [read_ec, read_n] = co_await asio::async_read_until(socket, buf, "\r\n\r\n", asio::as_tuple(asio::use_awaitable));
+  if (read_ec) co_return;
+  std::istringstream request(std::string(asio::buffers_begin(buf.data()), asio::buffers_end(buf.data())));
+  std::string method, path;
+  request >> method >> path;
+  const char* common = "Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n";
+  if (method != "GET" || (path != "/stream.mjpg" && path != "/snapshot.jpg")) {
+    co_await write_all(socket, std::string("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n") + common + "\r\n");
+    co_return;
+  }
+  if (path == "/snapshot.jpg") {
+    auto [jpeg, seq] = scene->latest();
+    if (jpeg.empty()) {
+      co_await write_all(socket, std::string("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n") + common + "\r\n");
+    } else {
+      co_await write_all(socket, std::string("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: ") +
+                     std::to_string(jpeg.size()) + "\r\n" + common + "\r\n" + jpeg);
+    }
+    co_return;
+  }
+  if (co_await write_all(socket, std::string("HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=frame\r\n") +
+                                     common + "\r\n"))
+    co_return;
+  asio::steady_timer timer(co_await asio::this_coro::executor);
+  uint64_t seen = 0;
+  while (true) {
+    auto [jpeg, seq] = scene->latest();
+    if (seq != seen && !jpeg.empty()) {
+      seen = seq;
+      if (co_await write_all(socket, "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + std::to_string(jpeg.size()) +
+                                         "\r\n\r\n" + jpeg + "\r\n"))
+        co_return;
+    }
+    timer.expires_after(std::chrono::milliseconds(30));
+    co_await timer.async_wait(asio::as_tuple(asio::use_awaitable));
+  }
+}
+
+/// Serves the stream on 127.0.0.1:`port` (loopback only: there is no authentication). A port in use is logged, not fatal.
+Awaitable<void> serve_stream(std::shared_ptr<Scene> scene, unsigned short port) {
+  auto ex = co_await asio::this_coro::executor;
+  asio::ip::tcp::acceptor acceptor(ex);
+  const asio::ip::tcp::endpoint endpoint(asio::ip::make_address("127.0.0.1"), port);
+  boost::system::error_code ec;
+  acceptor.open(endpoint.protocol(), ec);
+  acceptor.set_option(asio::socket_base::reuse_address(true), ec);
+  acceptor.bind(endpoint, ec);
+  if (!ec) acceptor.listen(asio::socket_base::max_listen_connections, ec);
+  if (ec) {
+    logger::warning("Camera stream not started on port {}: {}", port, ec.message());
+    co_return;
+  }
+  logger::info("Camera stream on http://127.0.0.1:{}/stream.mjpg", port);
+  auto clients = std::make_shared<std::atomic<int>>(0);
+  while (true) {
+    auto [accept_ec, socket] = co_await acceptor.async_accept(asio::as_tuple(asio::use_awaitable));
+    if (accept_ec) co_return;
+    asio::co_spawn(ex, stream_client(std::move(socket), scene, clients), asio::detached);
+  }
+}
 
 /// The system prompt a client asked for in its start request (`{"system_prompt": "..."}`), or `fallback`. It comes
 /// from the client, so it must be a string of reasonable size.
@@ -78,14 +321,14 @@ std::string requested_system_prompt(const std::shared_ptr<SmallWebRTCConnection>
 
 /// One client's session: its own transport, pipeline and runner, until the client leaves.
 Awaitable<void> run_session(std::shared_ptr<SmallWebRTCConnection> connection,
-                            std::shared_ptr<WhisperCppModel> whisper) {
+                            std::shared_ptr<WhisperCppModel> whisper, std::shared_ptr<Scene> scene) {
   TransportParams params;
   params.audio_in_enabled = true;
   params.audio_out_enabled = true;
   auto transport = std::make_shared<SmallWebRTCTransport>(connection, params);
 
   auto source = env("CAMERA", "0");
-  VideoCaptureOptions camera_options{.source = source, .framerate = 2};
+  VideoCaptureOptions camera_options{.source = source, .framerate = std::stoi(env("CAMERA_FPS", "10")), .loop = env("CAMERA_LOOP", "1") != "0"};
   if (source.find_first_not_of("0123456789") == std::string::npos) camera_options.source = std::stoi(source);
   auto camera = std::make_shared<VideoCaptureProcessor>(camera_options);
 
@@ -95,8 +338,13 @@ Awaitable<void> run_session(std::shared_ptr<SmallWebRTCConnection> connection,
   // llama-server serves the one model it was started with, whatever name is sent.
   auto llm = std::make_shared<OpenAILLMService>(OpenAILLMOptions{
       .base_url = env("VLM_BASE_URL", "http://localhost:8002/v1"),
-      .model = "smolvlm2",
-      .llm = {.system_instruction = requested_system_prompt(connection, "Answer the question about the image in one short sentence.")}});
+      .model = "vlm",
+      .llm = {.system_instruction = requested_system_prompt(
+                  connection,
+                  "You are a camera assistant that answers aloud. You are given the camera image and, sometimes, an object "
+                  "detector's findings with each object's position. Trust the detector for what is present and how many; use "
+                  "the image for colours, text, what people are doing and anything the detector does not list. Answer in one "
+                  "to three short spoken sentences, with no lists or markdown.")}});
   auto tts = std::make_shared<OpenAITTSService>(OpenAITTSOptions{
       .base_url = env("TTS_BASE_URL", "http://localhost:8000/v3"),
       .model = env("TTS_MODEL", "OpenVINO/Kokoro-82M-int8-ov"),
@@ -107,7 +355,7 @@ Awaitable<void> run_session(std::shared_ptr<SmallWebRTCConnection> connection,
 
   auto worker = std::make_shared<PipelineWorker>(
       std::make_shared<Pipeline>(std::vector<FrameProcessorPtr>{
-          transport->input(), camera, vad, stt, aggregators.user(), std::make_shared<AskAboutFrame>(), llm, tts,
+          transport->input(), camera, std::make_shared<WatchFrames>(scene, env("YOLO_URL")), vad, stt, aggregators.user(), std::make_shared<AskAboutFrame>(scene), llm, tts,
           transport->output(), aggregators.assistant()}),
       PipelineWorkerOptions{.params = {.enable_metrics = true, .enable_usage_metrics = true}, .enable_rtvi = true});
 
@@ -125,15 +373,17 @@ Awaitable<void> run_session(std::shared_ptr<SmallWebRTCConnection> connection,
   co_await runner.run();
 }
 
-Awaitable<void> serve(std::shared_ptr<WhisperCppModel> whisper, unsigned short port) {
+Awaitable<void> serve(std::shared_ptr<WhisperCppModel> whisper, unsigned short port, unsigned short stream_port) {
   auto ex = co_await asio::this_coro::executor;
+  auto scene = std::make_shared<Scene>();
+  if (stream_port) asio::co_spawn(ex, serve_stream(scene, stream_port), asio::detached);
   // No STUN server: the browser is on this machine.
   auto handler = std::make_shared<SmallWebRTCRequestHandler>(std::vector<IceServer>{});
   SmallWebRTCHttpServer server(
       handler,
-      [ex, whisper](std::shared_ptr<SmallWebRTCConnection> connection) -> Awaitable<void> {
+      [ex, whisper, scene](std::shared_ptr<SmallWebRTCConnection> connection) -> Awaitable<void> {
         // The session runs on its own while the answer goes back to the client.
-        asio::co_spawn(ex, run_session(std::move(connection), whisper), asio::detached);
+        asio::co_spawn(ex, run_session(std::move(connection), whisper, scene), asio::detached);
         co_return;
       },
       "127.0.0.1", port);  // localhost only: there is no authentication
@@ -149,7 +399,8 @@ int main() {
     if (path.empty()) throw std::runtime_error("set WHISPER_MODEL to a ggml-*.bin file (see README.md)");
     auto whisper = WhisperCppModel::load(path, env("WHISPER_GPU", "0") == "1");
     auto port = static_cast<unsigned short>(std::stoi(env("BOT_PORT", "7860")));
-    run_main([&] { return serve(whisper, port); });
+    auto stream_port = static_cast<unsigned short>(std::stoi(env("STREAM_PORT", "7861")));
+    run_main([&] { return serve(whisper, port, stream_port); });
   } catch (const std::exception& e) {
     std::cerr << "error: " << e.what() << "\n";
     return 1;
