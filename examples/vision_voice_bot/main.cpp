@@ -7,6 +7,7 @@
 // findings are drawn on the stream and added to each question), CAMERA (an index, file or URL), CAMERA_FPS (frames per
 // second taken from it, default 10), CAMERA_LOOP (0 plays a file once), STREAM_PORT (0 turns the stream off, default
 // 7861), TTS_BASE_URL, TTS_MODEL, TTS_VOICE and BOT_PORT. README.md here starts the servers.
+// With a detector, you can also say "tell me when someone walks in" and the bot speaks up when it happens (rules.hpp).
 // Needs a build with -DPIPECAT_WITH_WEBRTC=ON -DPIPECAT_WITH_OPENCV=ON -DPIPECAT_WITH_WHISPER=ON.
 
 #include <algorithm>
@@ -41,6 +42,7 @@
 #include "pipecat/utils/image_cv.hpp"
 #include "pipecat/utils/network.hpp"
 #include "pipecat/workers/runner.hpp"
+#include "rules.hpp"
 
 using namespace pipecat;
 
@@ -93,11 +95,22 @@ class Scene {
     return {jpeg_, seq_};
   }
   void set_detections(std::vector<Box> boxes, std::string summary) {
+    vision_rules::Counts counts;
+    for (const auto& b : boxes) {
+      if (b.confidence < 0.5) continue;  // rules only act on clear detections
+      std::string name = b.label;
+      std::replace(name.begin(), name.end(), '_', ' ');
+      ++counts[name];
+    }
+    rules.observe(counts, std::chrono::steady_clock::now());
     std::lock_guard lock(mutex_);
     boxes_ = std::move(boxes);
     summary_ = std::move(summary);
     detected_at_ = std::chrono::steady_clock::now();
   }
+  /// "Tell me when someone walks in": spoken watch rules, fed by every detector reading.
+  vision_rules::Engine rules;
+
   std::vector<Box> boxes() const {
     std::lock_guard lock(mutex_);
     return fresh() ? boxes_ : std::vector<Box>{};
@@ -194,14 +207,20 @@ class WatchFrames : public FrameProcessor {
 /// Sends the model each question with the newest camera frame, and nothing from earlier turns: a small
 /// vision model does better so, and old images would otherwise be resent every turn. The detector's findings
 /// (from `scene`) are added when it is running.
+///
+/// It also carries the watch rules: a sentence like "tell me when someone walks in" sets one instead of reaching the
+/// model, and every camera frame is a tick on which the bot says what a rule has found, once nobody is talking.
 class AskAboutFrame : public FrameProcessor {
  public:
-  explicit AskAboutFrame(std::shared_ptr<Scene> scene) : FrameProcessor({}, "AskAboutFrame"), scene_(std::move(scene)) {}
+  AskAboutFrame(std::shared_ptr<Scene> scene, bool has_detector)
+      : FrameProcessor({}, "AskAboutFrame"), scene_(std::move(scene)), has_detector_(has_detector) {}
 
   Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override {
     co_await FrameProcessor::process_frame(frame, direction);
+    track_speech(frame);
     if (auto image = frame_ptr_cast<UserImageRawFrame>(frame)) {
       latest_ = image;  // kept here, not passed on
+      co_await announce();
       co_return;
     }
     auto* turn = frame_cast<LLMContextFrame>(frame);
@@ -214,6 +233,11 @@ class AskAboutFrame : public FrameProcessor {
       co_return;
     }
     auto question = standard_message_text(turn->context->messages().back().as_object());
+    const auto rule = vision_rules::parse(question);
+    if (rule.type != vision_rules::Parsed::Type::None) {
+      co_await push_frame(std::make_shared<TTSSpeakFrame>(handle_rule(rule), false));
+      co_return;
+    }
     auto encoded = co_await to_thread(
         [image = latest_] { return encode_image(image->image, image->size, image->format); });
     std::string text = question;
@@ -226,8 +250,49 @@ class AskAboutFrame : public FrameProcessor {
   }
 
  private:
+  using Time = std::optional<std::chrono::steady_clock::time_point>;
+
+  /// Whether the user or the bot is talking, from the speaking frames that pass by (in either direction). A start
+  /// with no stop is ignored after 30 s, so a missed frame cannot silence the rules for good.
+  void track_speech(const FramePtr& frame) {
+    const auto now = std::chrono::steady_clock::now();
+    if (frame_cast<UserStartedSpeakingFrame>(frame)) user_since_ = now;
+    if (frame_cast<UserStoppedSpeakingFrame>(frame)) user_since_.reset();
+    if (frame_cast<BotStartedSpeakingFrame>(frame)) bot_since_ = now;
+    if (frame_cast<BotStoppedSpeakingFrame>(frame)) bot_since_.reset();
+  }
+
+  static bool talking(const Time& since) {
+    return since && std::chrono::steady_clock::now() - *since < std::chrono::seconds(30);
+  }
+
+  /// Says what the rules have found, unless someone is talking (it then waits; old news is dropped).
+  Awaitable<void> announce() {
+    if (talking(user_since_) || talking(bot_since_)) co_return;
+    std::string text;
+    for (const auto& line : scene_->rules.take_alerts(std::chrono::steady_clock::now())) text += (text.empty() ? "" : " ") + line;
+    if (text.empty()) co_return;
+    logger::info("Announcing: {}", text);
+    co_await push_frame(std::make_shared<TTSSpeakFrame>(text, false));
+  }
+
+  /// Applies a spoken rule command and returns what to say back.
+  std::string handle_rule(const vision_rules::Parsed& parsed) {
+    using vision_rules::Parsed;
+    size_t cleared = 0;
+    if (parsed.type == Parsed::Type::Clear) cleared = scene_->rules.clear();
+    if (parsed.type == Parsed::Type::Add) {
+      if (!has_detector_) return "I need the object detector for that, and it isn't running.";
+      if (!scene_->rules.add(parsed.rule)) return "I'm already watching for as many things as I can.";
+      logger::info("Watching: {}", vision_rules::describe(parsed.rule));
+    }
+    return vision_rules::reply_for(parsed, cleared);
+  }
+
   std::shared_ptr<Scene> scene_;
+  bool has_detector_;
   std::shared_ptr<UserImageRawFrame> latest_;
+  Time user_since_, bot_since_;
 };
 
 /// Writes `data` to the socket; the error, if any. (`data` is a parameter so that it lives as long as the write.)
@@ -355,7 +420,7 @@ Awaitable<void> run_session(std::shared_ptr<SmallWebRTCConnection> connection,
 
   auto worker = std::make_shared<PipelineWorker>(
       std::make_shared<Pipeline>(std::vector<FrameProcessorPtr>{
-          transport->input(), camera, std::make_shared<WatchFrames>(scene, env("YOLO_URL")), vad, stt, aggregators.user(), std::make_shared<AskAboutFrame>(scene), llm, tts,
+          transport->input(), camera, std::make_shared<WatchFrames>(scene, env("YOLO_URL")), vad, stt, aggregators.user(), std::make_shared<AskAboutFrame>(scene, !env("YOLO_URL").empty()), llm, tts,
           transport->output(), aggregators.assistant()}),
       PipelineWorkerOptions{.params = {.enable_metrics = true, .enable_usage_metrics = true}, .enable_rtvi = true});
 

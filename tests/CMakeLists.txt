@@ -47,6 +47,7 @@ add_executable(pipecat_tests
   test_turn_config.cpp
   test_turns.cpp
   test_video.cpp
+  test_vision_rules.cpp
   test_vad_processor.cpp
   test_websocket_connection.cpp
   test_websocket_services.cpp

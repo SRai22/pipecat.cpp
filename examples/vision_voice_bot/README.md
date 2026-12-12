@@ -109,6 +109,27 @@ container serving stock COCO YOLOX models (80 classes) on `http://127.0.0.1:8000
 `./run.sh up` there and set `YOLO_URL=http://127.0.0.1:8000/detect`. It is a separate project, and any server with the same
 request and response works too.
 
+### Speaking up on its own (needs the detector)
+
+Say what to watch for, and the bot tells you when it happens, without being asked again:
+
+| You say | It announces |
+|---|---|
+| "Tell me when someone walks in" / "let me know when a cup appears" | "A person just appeared." |
+| "Tell me when the person leaves" / "warn me if the laptop is gone" | "The person is gone." |
+| "Warn me if there are more than 3 chairs" / "at least two cups" | "I can see 4 chairs now." |
+| "Stop watching" / "cancel all alerts" | clears every rule |
+
+It knows the 80 COCO objects a stock detector reports (people, chairs, cups, laptops, ...), plus words like "someone", "phone"
+and "sofa". Behaviour to know about:
+
+- A thing must be in view for 1 s (gone for 2 s) before it counts, so one flickering box does not trigger speech. The same rule
+  stays quiet for 10 s after it speaks. Only detections with confidence of 0.5 or more count.
+- What is already in view when you set a rule does not trigger it: "tell me when a person appears" waits for the next arrival.
+- It waits while you or it are talking, and drops news older than 15 s instead of saying it late.
+- Up to 8 rules; rules last until you clear them or the session ends. "Is the chair empty?"-style rules and line crossing are not
+  supported. The logic is in [rules.hpp](rules.hpp), which has no pipecat dependency, and tested in `tests/test_vision_rules.cpp`.
+
 ## Settings
 
 | Variable | Default |
