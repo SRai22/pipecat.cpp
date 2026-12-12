@@ -102,6 +102,50 @@ BOOST_AUTO_TEST_CASE(a_person_appearing_is_announced_once) {
   BOOST_CHECK_EQUAL(s.said[0], "A person just appeared.");
 }
 
+BOOST_AUTO_TEST_CASE(with_people_always_in_view_a_new_arrival_is_announced) {
+  Scene s;
+  s.engine.add(rule(Rule::Kind::Appears, "person"));
+  s.show({{"person", 2}}, 4);
+  BOOST_CHECK(s.said.empty());
+  s.show({{"person", 3}}, 2);
+  BOOST_REQUIRE_EQUAL(s.said.size(), 1u);
+  BOOST_CHECK_EQUAL(s.said[0], "A person just appeared.");
+}
+
+BOOST_AUTO_TEST_CASE(a_third_person_flickering_in_and_out_is_not_an_arrival) {
+  Scene s;
+  s.engine.add(rule(Rule::Kind::Appears, "person"));
+  s.show({{"person", 2}}, 3);
+  for (int i = 0; i < 8; ++i) {
+    s.show({{"person", 3}}, 0.4);
+    s.show({{"person", 2}}, 0.8);
+  }
+  BOOST_CHECK(s.said.empty());
+}
+
+BOOST_AUTO_TEST_CASE(one_of_two_leaving_is_announced_as_left_not_gone) {
+  Scene s;
+  s.engine.add(rule(Rule::Kind::Disappears, "person"));
+  s.show({{"person", 2}}, 3);
+  s.show({{"person", 1}}, 3);
+  BOOST_REQUIRE_EQUAL(s.said.size(), 1u);
+  BOOST_CHECK_EQUAL(s.said[0], "A person left.");
+  s.show({{"person", 1}}, 10);
+  s.show({}, 4);  // the last one goes, after the cooldown
+  BOOST_REQUIRE_EQUAL(s.said.size(), 2u);
+  BOOST_CHECK_EQUAL(s.said[1], "The person is gone.");
+}
+
+BOOST_AUTO_TEST_CASE(someone_leaving_and_coming_back_is_announced_on_return) {
+  Scene s;
+  s.engine.add(rule(Rule::Kind::Appears, "person"));
+  s.show({{"person", 2}}, 3);
+  s.show({{"person", 1}}, 4);  // one steps out: the level drops silently
+  BOOST_CHECK(s.said.empty());
+  s.show({{"person", 2}}, 3);
+  BOOST_CHECK_EQUAL(s.said.size(), 1u);
+}
+
 BOOST_AUTO_TEST_CASE(someone_already_there_is_not_announced) {
   Scene s;
   s.engine.add(rule(Rule::Kind::Appears, "person"));

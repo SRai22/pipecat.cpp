@@ -125,7 +125,9 @@ and "sofa". Behaviour to know about:
 
 - A thing must be in view for 1 s (gone for 2 s) before it counts, so one flickering box does not trigger speech. The same rule
   stays quiet for 10 s after it speaks. Only detections with confidence of 0.5 or more count.
-- What is already in view when you set a rule does not trigger it: "tell me when a person appears" waits for the next arrival.
+- Appear and disappear rules react to a change in how many are in view, so they work with people always in the picture: with two
+  in view, "tell me when someone walks in" fires when a third arrives, and "the person leaves" fires when one of them goes
+  ("A person left."; "The person is gone." when none is left). What is already in view when you set a rule does not trigger it.
 - It waits while you or it are talking, and drops news older than 15 s instead of saying it late.
 - Up to 8 rules; rules last until you clear them or the session ends. "Is the chair empty?"-style rules and line crossing are not
   supported. The logic is in [rules.hpp](rules.hpp), which has no pipecat dependency, and tested in `tests/test_vision_rules.cpp`.

@@ -4,9 +4,10 @@
 //   parse()   turns a transcribed sentence into a rule (or "clear the rules"); anything else is an ordinary question.
 //   Engine    holds the rules, is shown what the detector found, and says what to announce.
 //
-// A rule fires when what it watches for has been true (or, for "gone", false) for a short while, so one flickering box
-// does not trigger speech. The first thing it sees only sets its starting state: "tell me when a person appears" does
-// not fire for the person already in the room.
+// Appear and disappear rules react to a change in how many are in view: with two people always in the picture,
+// "tell me when someone walks in" fires when a third arrives. A change counts once it has held for a short while, so one
+// flickering box does not trigger speech. The first reading only sets the starting level: nothing fires for what is
+// already there.
 #pragma once
 
 #include <algorithm>
@@ -33,8 +34,11 @@ struct Rule {
   int n = 1;  // AtLeast: how many
 
   // Tracking state, owned by the Engine.
-  std::optional<bool> active;                 // whether the condition held when last settled
-  std::optional<Clock::time_point> since;     // when the condition started to differ from `active`
+  std::optional<bool> active;                 // AtLeast: whether the condition held when last settled
+  std::optional<int> level;                   // Appears / Disappears: how many were in view when last settled
+  int trend = 0;                              // +1 more than `level`, -1 fewer, 0 the same
+  int extreme = 0;                            // the least (or most) seen since the trend began
+  std::optional<Clock::time_point> since;     // when the reading started to differ from the settled state
   std::optional<Clock::time_point> last_fired;
 };
 
@@ -218,7 +222,8 @@ class Engine {
   /// Starts watching; the same rule twice is one rule. False when there are too many rules already.
   bool add(Rule rule) {
     std::lock_guard lock(mutex_);
-    rule.active.reset(), rule.since.reset(), rule.last_fired.reset();
+    rule.active.reset(), rule.level.reset(), rule.since.reset(), rule.last_fired.reset();
+    rule.trend = rule.extreme = 0;
     for (const auto& r : rules_)
       if (r.kind == rule.kind && r.label == rule.label && r.n == rule.n) return true;
     if (rules_.size() >= settings_.max_rules) return false;
@@ -246,23 +251,10 @@ class Engine {
     for (auto& r : rules_) {
       auto it = counts.find(r.label);
       const int count = it == counts.end() ? 0 : it->second;
-      const bool holds = r.kind == Rule::Kind::AtLeast ? count >= r.n : count >= 1;
-      if (!r.active) {
-        r.active = holds;  // the starting state: nothing to announce yet
-        continue;
-      }
-      if (holds == *r.active) {
-        r.since.reset();
-        continue;
-      }
-      if (!r.since) r.since = now;
-      if (secs(now - *r.since) < (holds ? settings_.hold_on : settings_.hold_off)) continue;
-      r.active = holds;
-      r.since.reset();
-      const bool announces = r.kind == Rule::Kind::Disappears ? !holds : holds;
-      if (!announces || (r.last_fired && secs(now - *r.last_fired) < settings_.cooldown)) continue;
-      r.last_fired = now;
-      alerts_.push_back({announcement(r, count), now});
+      if (r.kind == Rule::Kind::AtLeast)
+        track_threshold(r, count, now);
+      else
+        track_level(r, count, now);
     }
     drop_stale(now);
   }
@@ -283,16 +275,68 @@ class Engine {
     Clock::time_point at;
   };
 
+  static std::string capitalized(std::string s) {
+    if (!s.empty()) s[0] = char(std::toupper((unsigned char)s[0]));
+    return s;
+  }
+
   static double secs(Clock::duration d) { return std::chrono::duration<double>(d).count(); }
 
+  /// "At least n": fires when the count reaches n and has stayed there.
+  void track_threshold(Rule& r, int count, Clock::time_point now) {
+    const bool holds = count >= r.n;
+    if (!r.active) {
+      r.active = holds;  // the starting state: nothing to announce yet
+      return;
+    }
+    if (holds == *r.active) {
+      r.since.reset();
+      return;
+    }
+    if (!r.since) r.since = now;
+    if (secs(now - *r.since) < (holds ? settings_.hold_on : settings_.hold_off)) return;
+    r.active = holds;
+    r.since.reset();
+    if (holds) fire(r, count, now);
+  }
+
+  /// Appears / Disappears: follows how many are in view. A change that holds becomes the new level; the rule speaks
+  /// when it goes the way the rule watches (up for appear, down for disappear). The level takes the least change seen
+  /// while it lasted, so a count that wobbles 3, 4, 3 settles on 3.
+  void track_level(Rule& r, int count, Clock::time_point now) {
+    if (!r.level) {
+      r.level = count;
+      return;
+    }
+    const int dir = count > *r.level ? 1 : count < *r.level ? -1 : 0;
+    if (dir != r.trend) {
+      r.trend = dir;
+      r.since.reset();
+    }
+    if (dir == 0) return;
+    if (!r.since) {
+      r.since = now;
+      r.extreme = count;
+    }
+    r.extreme = dir > 0 ? std::min(r.extreme, count) : std::max(r.extreme, count);
+    if (secs(now - *r.since) < (dir > 0 ? settings_.hold_on : settings_.hold_off)) return;
+    r.level = r.extreme;
+    r.since.reset();
+    r.trend = 0;
+    if (dir > 0 ? r.kind == Rule::Kind::Appears : r.kind == Rule::Kind::Disappears) fire(r, *r.level, now);
+  }
+
+  void fire(Rule& r, int count, Clock::time_point now) {
+    if (r.last_fired && secs(now - *r.last_fired) < settings_.cooldown) return;
+    r.last_fired = now;
+    alerts_.push_back({announcement(r, count), now});
+  }
+
+  /// `count` is how many are in view now.
   static std::string announcement(const Rule& r, int count) {
     switch (r.kind) {
-      case Rule::Kind::Appears: {
-        std::string text = with_article(r.label) + " just appeared.";
-        text[0] = char(std::toupper((unsigned char)text[0]));
-        return text;
-      }
-      case Rule::Kind::Disappears: return "The " + r.label + " is gone.";
+      case Rule::Kind::Appears: return capitalized(with_article(r.label) + " just appeared.");
+      case Rule::Kind::Disappears: return count == 0 ? "The " + r.label + " is gone." : capitalized(with_article(r.label) + " left.");
       case Rule::Kind::AtLeast: return "I can see " + std::to_string(count) + " " + (count == 1 ? r.label : plural(r.label)) + " now.";
     }
     return {};
