@@ -104,6 +104,11 @@ sent frame). The boxes are drawn on the stream, and the findings ("2 persons (le
 added to each question, which makes the model's counts and positions more reliable. If a trigger-happy detector
 reports an object that is not there, the model may repeat it. Without `YOLO_URL` the stream shows the plain video.
 
+On an NVIDIA Jetson Orin, [yolo-camera-app](https://github.com/SRai22/yolo-camera-app) is a ready-made detector: a TensorRT
+container serving stock COCO YOLOX models (80 classes) on `http://127.0.0.1:8000/detect`, which is the format above. Start it with
+`./run.sh up` there and set `YOLO_URL=http://127.0.0.1:8000/detect`. It is a separate project, and any server with the same
+request and response works too.
+
 ## Settings
 
 | Variable | Default |
