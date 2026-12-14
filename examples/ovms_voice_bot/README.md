@@ -14,7 +14,7 @@ No API keys. Once the image and models are downloaded, no audio or text is sent 
 
 - Linux with Docker and Docker Compose v2
 - About 1.1 GB of disk for the server image and 1.2 GB for the models (Apache-2.0)
-- A browser, and Python 3 to serve the client page. The browser cancels echo, so speakers work
+- A browser, and Node.js with npm for the [web UI](../../web/README.md). The browser cancels echo, so speakers work
 - The pipecat.cpp build dependencies (see the top-level README)
 
 ## 1. Start the model server
@@ -82,17 +82,21 @@ cmake --build build -j --target example_ovms_voice_bot
 ./build/examples/example_ovms_voice_bot
 ```
 
-## 3. Open the client
+## 3. Open the web UI
 
 In another terminal, from the repository root:
 
 ```bash
-python3 -m http.server 8080 --bind 127.0.0.1 --directory examples/ovms_voice_bot
+npm --prefix web install
 ```
 
-Open <http://localhost:8080/client.html>, click **Connect** and allow the microphone. The bot greets you; then talk.
-The bot listens on localhost port 7860 only. It has no authentication and accepts any web origin, so stop it when you
-are done.
+```bash
+npm --prefix web run dev
+```
+
+Open <http://localhost:3700>, connect and allow the microphone. The bot greets you; then talk. The **prompt** panel
+sets the system prompt for the next session. The bot listens on localhost port 7860 only. It has no authentication and
+accepts any web origin, so stop it when you are done.
 
 ## Use llama.cpp for the LLM
 
@@ -184,5 +188,4 @@ worked with all three models served locally. Not yet tested: the GPU file on a G
 
 - `permission denied` under `/models`: `OVMS_UID` and `OVMS_GID` are not set, or Docker created the folder as root.
 - `set RENDER_GID`: export it as shown above.
-- Port 8080 in use: serve the page on another port and open that one.
 - Port 8000 in use: set `OVMS_PORT` and `OVMS_BASE_URL`.

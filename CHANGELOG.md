@@ -16,6 +16,9 @@ before 1.0 may change the API and ABI between minor releases.
 - `logger::set_sink`: send log messages to a host's logger instead of stderr (for example to redact or route
   them). Once it returns, the previous sink is not running, so a host can clear it before tearing down.
 
+### Changed
+- `ovms_voice_bot` is used with the web UI in `web/`, including its system-prompt panel; its `client.html` page is removed.
+
 ### Fixed
 - `logger::set_level` is safe to call while other threads log (the level is now atomic).
 

@@ -1,7 +1,7 @@
 // A voice bot a browser talks to over WebRTC, with every model served locally by OpenVINO Model Server:
 // browser -> Whisper -> LLM -> Kokoro -> browser. The browser cancels the echo.
 //
-// Environment, all optional: OVMS_BASE_URL, LLM_BASE_URL (another server for the LLM alone), OVMS_STT_MODEL, OVMS_LLM_MODEL, OVMS_TTS_MODEL, OVMS_TTS_VOICE. README.md here starts the server and opens client.html.
+// Environment, all optional: OVMS_BASE_URL, LLM_BASE_URL (another server for the LLM alone), OVMS_STT_MODEL, OVMS_LLM_MODEL, OVMS_TTS_MODEL, OVMS_TTS_VOICE. README.md here starts the server and the web UI (web/).
 // Needs a build with -DPIPECAT_WITH_WEBRTC=ON.
 
 #include <cstdlib>
@@ -18,6 +18,8 @@
 #include "pipecat/transports/smallwebrtc/http_server.hpp"
 #include "pipecat/transports/smallwebrtc/transport.hpp"
 #include "pipecat/workers/runner.hpp"
+
+#include "../request_settings.hpp"
 
 using namespace pipecat;
 
@@ -43,8 +45,9 @@ Awaitable<void> run_session(std::shared_ptr<SmallWebRTCConnection> connection) {
   auto llm = std::make_shared<OpenAILLMService>(OpenAILLMOptions{
       .base_url = env("LLM_BASE_URL", base_url.c_str()),
       .model = env("OVMS_LLM_MODEL", "OpenVINO/Qwen2.5-1.5B-Instruct-int4-ov"),
-      .llm = {.system_instruction = "You are a helpful assistant in a voice conversation. Keep your answers short "
-                                    "and don't use special characters, since they will be spoken."}});
+      .llm = {.system_instruction = requested_system_prompt(
+                  connection, "You are a helpful assistant in a voice conversation. Keep your answers short and don't "
+                              "use special characters, since they will be spoken.")}});
   auto tts = std::make_shared<OpenAITTSService>(OpenAITTSOptions{
       .base_url = base_url,
       .model = env("OVMS_TTS_MODEL", "OpenVINO/Kokoro-82M-int8-ov"),
@@ -85,7 +88,7 @@ Awaitable<void> serve() {
         co_return;
       },
       "127.0.0.1", 7860);  // localhost only: there is no authentication
-  std::cout << "Waiting for a client on http://localhost:7860 (open client.html, see README.md)" << std::endl;
+  std::cout << "Waiting for a client on http://localhost:7860 (start the web UI, see README.md)" << std::endl;
   co_await server.run();
 }
 

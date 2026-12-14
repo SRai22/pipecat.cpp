@@ -10,7 +10,7 @@ npm install
 npm run dev        # http://localhost:3700
 ```
 
-Start a bot first (`example_haru_voice_bot`, `example_llamacpp_voice_bot`, ...). The start endpoint defaults to
+Start a bot first (`example_haru_voice_bot`, `example_llamacpp_voice_bot`, `example_ovms_voice_bot`, ...). The start endpoint defaults to
 `http://localhost:7860/start`; change it under **connection**, or set `VITE_BOT_START_URL` in `.env.local`.
 
 ## The prompt panel
@@ -21,7 +21,7 @@ the session as `connection->request_data()`:
 | Bot | Uses |
 |---|---|
 | `example_haru_voice_bot` | the character card fields (`persona`, `situation`, `speak_first`, ...) |
-| `example_llamacpp_voice_bot`, `example_vision_voice_bot` | `system_prompt` |
+| `example_llamacpp_voice_bot`, `example_vision_voice_bot`, `example_ovms_voice_bot` | `system_prompt` |
 
 Values come from the browser, so the bots accept only known keys, and strings up to 4000 characters. The bots listen
 on localhost without authentication; do not expose them. Presets in `src/presets.ts` mirror
