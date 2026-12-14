@@ -268,6 +268,19 @@ Python Pipecat uses.
 - `examples/video_capture` (needs `-DPIPECAT_WITH_OPENCV=ON`): lists the cameras OpenCV can open, lets you pick one
   (or pass an index or a video file), and shows it at 15 fps in a window. q or Esc quits. No API keys.
 
+## Docker
+
+Each release publishes the WebSocket voice bot (`examples/websocket_voice_bot`: Deepgram, OpenAI, Cartesia) as
+`ghcr.io/srai22/pipecat.cpp`, for `linux/amd64` and `linux/arm64`:
+
+```bash
+docker run --rm -p 8765:8765 -e DEEPGRAM_API_KEY -e OPENAI_API_KEY -e CARTESIA_API_KEY ghcr.io/srai22/pipecat.cpp:latest
+```
+
+The `-e` flags pass the keys through from your shell. Connect a Pipecat client with the protobuf serializer to
+`ws://localhost:8765`. To build the image yourself, see `docker/Dockerfile`. For a fully local bot on a Raspberry Pi,
+see [scripts/pi/README.md](scripts/pi/README.md).
+
 ## Models used by the examples
 
 Check each model's own page before you redistribute it.
