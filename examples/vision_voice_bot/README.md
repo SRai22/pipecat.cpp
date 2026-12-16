@@ -86,7 +86,8 @@ you are done.
 ## See what the bot sees
 
 While a client is connected, the bot serves its frames as an MJPEG stream at `http://127.0.0.1:7861/stream.mjpg` (one
-frame at `/snapshot.jpg`), on loopback only. The web UI shows it in a **camera** panel above the transcript, on port 7861
+frame at `/snapshot.jpg`, the detector's boxes as JSON at `/detections.json`), on loopback only. Each frame is encoded as
+JPEG once and shared by the stream, the detector and the model. The web UI shows it in a **camera** panel above the transcript, on port 7861
 of the host in its start endpoint, so forward that port too when the bot is on another machine:
 
 ```bash
@@ -100,7 +101,7 @@ frame rate. Use a clip you have the right to show; a street or office scene with
 
 Set `YOLO_URL` to an HTTP endpoint that takes a JPEG in a POST body and answers
 `{"width": W, "detections": [{"label": "person", "x": 10, "y": 20, "w": 50, "h": 90, "confidence": 0.9}, ...]}` (pixels in the
-sent frame). The boxes are drawn on the stream, and the findings ("2 persons (left, middle), 1 laptop (right)") are
+sent frame). The web UI draws the boxes over the stream, and the findings ("2 persons (left, middle), 1 laptop (right)") are
 added to each question, which makes the model's counts and positions more reliable. If a trigger-happy detector
 reports an object that is not there, the model may repeat it. Without `YOLO_URL` the stream shows the plain video.
 

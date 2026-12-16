@@ -6,6 +6,7 @@ before 1.0 may change the API and ABI between minor releases.
 ## [Unreleased]
 
 ### Added
+- `example_vision_bench` times the per-frame steps of a vision bot (copy, clone, JPEG encode, resize) at 640x480 and 1080p.
 - `vision_voice_bot` streams its camera frames, with an optional object detector's boxes drawn on them, as MJPEG on port 7861,
   and the web UI shows them in a camera panel. `CAMERA=clip.mp4` (a looping file) makes a repeatable demo.
 - `vision_voice_bot` speaks up on its own: say "tell me when someone walks in", "let me know when the laptop is gone" or "warn me
@@ -17,6 +18,9 @@ before 1.0 may change the API and ABI between minor releases.
   them). Once it returns, the previous sink is not running, so a host can clear it before tearing down.
 
 ### Changed
+- `vision_voice_bot` encodes each camera frame as JPEG once and shares it between the stream, the detector and the model
+  (it was three encodes), and no longer draws the boxes itself: the web UI draws them from the new `/detections.json`
+  on the stream port. Resizing an output image no longer makes two extra copies of its pixels.
 - `ovms_voice_bot` is used with the web UI in `web/`, including its system-prompt panel; its `client.html` page is removed.
 
 ### Fixed

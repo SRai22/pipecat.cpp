@@ -120,9 +120,12 @@ EncodedImage encode_image(const std::string& image, std::pair<int, int> size,
 std::string resize_image(const std::string& image, std::pair<int, int> size, const std::string& format,
                          std::pair<int, int> to) {
   if (to.first <= 0 || to.second <= 0) throw std::invalid_argument("resize target must be positive");
-  cv::Mat resized;
-  cv::resize(image_view(image, size, format), resized, cv::Size(to.first, to.second), 0, 0, cv::INTER_CUBIC);
-  return std::string(reinterpret_cast<const char*>(resized.data), resized.total() * resized.elemSize());
+  cv::Mat source = image_view(image, size, format);
+  // Resize straight into the string: OpenCV writes into a destination of the right size and type as it is.
+  std::string out(static_cast<size_t>(to.first) * static_cast<size_t>(to.second) * static_cast<size_t>(source.channels()), '\0');
+  cv::Mat target(to.second, to.first, source.type(), out.data());
+  cv::resize(source, target, target.size(), 0, 0, cv::INTER_CUBIC);
+  return out;
 }
 
 #else
@@ -149,8 +152,9 @@ Awaitable<std::shared_ptr<OutputImageRawFrame>> fit_output_image(std::shared_ptr
   }
   std::shared_ptr<OutputImageRawFrame> fitted;
   try {
-    auto resized = co_await to_thread([image = frame->image, size = frame->size, format = *frame->format, desired] {
-      return resize_image(image, size, format, desired);
+    // The frame is shared and not changed, so the thread reads its pixels in place.
+    auto resized = co_await to_thread([frame, desired] {
+      return resize_image(frame->image, frame->size, *frame->format, desired);
     });
     fitted = std::dynamic_pointer_cast<OutputImageRawFrame>(frame->clone());
     fitted->image = std::move(resized);

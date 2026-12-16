@@ -18,6 +18,11 @@ if(PIPECAT_WITH_OPENCV)
   add_executable(example_video_capture ${CMAKE_CURRENT_SOURCE_DIR}/video_capture/main.cpp)
   target_link_libraries(example_video_capture PRIVATE pipecat::pipecat opencv_highgui)
   pipecat_copy_runtime_dlls(example_video_capture)
+
+  # Times the per-frame steps of a vision bot; needs no camera.
+  add_executable(example_vision_bench ${CMAKE_CURRENT_SOURCE_DIR}/vision_bench/main.cpp)
+  target_link_libraries(example_vision_bench PRIVATE pipecat::pipecat)
+  pipecat_copy_runtime_dlls(example_vision_bench)
 endif()
 
 # Needs the WebRTC stack (libdatachannel and Opus).
