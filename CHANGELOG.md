@@ -6,6 +6,8 @@ before 1.0 may change the API and ABI between minor releases.
 ## [Unreleased]
 
 ### Added
+- The web UI can change the system prompt during a session: `llamacpp_voice_bot`, `ovms_voice_bot` and
+  `vision_voice_bot` accept the RTVI client message `set-system-prompt`.
 - `example_vision_bench` times the per-frame steps of a vision bot (copy, clone, JPEG encode, resize) at 640x480 and 1080p.
 - `vision_voice_bot` streams its camera frames, with an optional object detector's boxes drawn on them, as MJPEG on port 7861,
   and the web UI shows them in a camera panel. `CAMERA=clip.mp4` (a looping file) makes a repeatable demo.
@@ -24,6 +26,7 @@ before 1.0 may change the API and ABI between minor releases.
 - `ovms_voice_bot` is used with the web UI in `web/`, including its system-prompt panel; its `client.html` page is removed.
 
 ### Fixed
+- `LLMUpdateSettingsFrame` applies `system_instruction`; it was silently ignored.
 - `logger::set_level` is safe to call while other threads log (the level is now atomic).
 
 ## [0.1.0]

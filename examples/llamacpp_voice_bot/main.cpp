@@ -75,6 +75,7 @@ Awaitable<void> run_session(std::shared_ptr<SmallWebRTCConnection> connection, M
           transport->input(), vad, stt, aggregators.user(), llm, tts, transport->output(), aggregators.assistant()}),
       PipelineWorkerOptions{.params = {.enable_metrics = true, .enable_usage_metrics = true}, .enable_rtvi = true});
 
+  accept_system_prompt_changes(worker);
   transport->add_event_handler("on_client_connected", [&](std::string pc_id) -> Awaitable<void> {
     logger::info("Client connected: {}", pc_id);
     context->add_message({{"role", "user"}, {"content", "Say hello and briefly introduce yourself."}});

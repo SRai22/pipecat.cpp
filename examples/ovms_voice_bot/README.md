@@ -95,7 +95,9 @@ npm --prefix web run dev
 ```
 
 Open <http://localhost:3700>, connect and allow the microphone. The bot greets you; then talk. The **prompt** panel
-sets the system prompt for the next session. The bot listens on localhost port 7860 only. It has no authentication and
+sets the system prompt. During a session, edit the prompt and press **Apply**: it takes effect from the next reply. Anyone who can connect can
+rewrite the bot's instructions this way, so a public deployment should not call `accept_system_prompt_changes()`.
+The bot listens on localhost port 7860 only. It has no authentication and
 accepts any web origin, so stop it when you are done.
 
 ## Use llama.cpp for the LLM

@@ -166,6 +166,9 @@ class LLMService : public AIService {
  protected:
   /// Runs inference on the context and pushes the response.
   virtual Awaitable<void> process_context(LLMContextPtr context) = 0;
+  /// Also applies `system_instruction` (a string replaces it, null removes it), from the next inference on. It is not
+  /// kept in `settings()`, which providers may send as request parameters.
+  Awaitable<boost::json::object> update_settings(boost::json::object delta) override;
   bool is_own_settings_frame(const FramePtr& frame) const override { return is<LLMUpdateSettingsFrame>(frame); }
 
   /// Whether this service reports time to first answer token: speech-to-speech services answer in audio, which

@@ -191,6 +191,27 @@ BOOST_AUTO_TEST_CASE(llm_is_taught_the_tags_the_tts_service_performs) {
   BOOST_TEST(system.starts_with("Be brief.\n\nYou can direct how your words are spoken with tags:"));
 }
 
+BOOST_AUTO_TEST_CASE(llm_system_instruction_can_be_updated_while_running) {
+  OpenAILLMOptions options{.api_key = "x"};
+  options.llm.system_instruction = "Be brief.";
+  auto llm = std::make_shared<OpenAILLMService>(options);
+  auto update = [&](json::object settings) {
+    run_sync(run_test(llm, {.frames_to_send = {std::make_shared<LLMUpdateSettingsFrame>(std::move(settings)),
+                                               std::make_shared<SleepFrame>(0.05)}}));
+    LLMContext context(json::array{json::object{{"role", "user"}, {"content", "hi"}}});
+    return llm->build_chat_completion_params(context);
+  };
+  auto system = [](const json::object& params) {
+    return std::string(params.at("messages").as_array()[0].as_object().at("content").as_string());
+  };
+
+  auto params = update({{"system_instruction", "Talk like a pirate."}});
+  BOOST_TEST(system(params) == "Talk like a pirate.");
+  BOOST_TEST(!params.contains("system_instruction"));  // not sent as a request parameter
+  BOOST_TEST(system(update({{"system_instruction", 5}})) == "Talk like a pirate.");
+  BOOST_TEST(update({{"system_instruction", nullptr}}).at("messages").as_array().size() == 1u);
+}
+
 BOOST_AUTO_TEST_CASE(llm_without_a_policy_is_not_taught) {
   OpenAILLMOptions options{.api_key = "x"};
   options.llm.system_instruction = "Be brief.";

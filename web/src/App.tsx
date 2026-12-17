@@ -211,6 +211,7 @@ function Session({
             settings={settings}
             onChange={setSettings}
             disabled={busy}
+            live={state === "ready"}
           />
           <Tray
             label="connection"

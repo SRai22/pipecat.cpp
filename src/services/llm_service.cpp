@@ -36,6 +36,19 @@ void LLMService::append_system_instruction(const std::string& instruction) {
   }
 }
 
+Awaitable<json::object> LLMService::update_settings(json::object delta) {
+  if (auto* v = delta.if_contains("system_instruction")) {
+    if (v->is_string())
+      options_.system_instruction = std::string(v->as_string());
+    else if (v->is_null())
+      options_.system_instruction.reset();
+    else
+      logger::warning("{}: system_instruction must be a string or null", name());
+    delta.erase("system_instruction");
+  }
+  co_return co_await AIService::update_settings(std::move(delta));
+}
+
 void LLMService::register_function(const std::string& function_name, FunctionCallHandler handler,
                                    bool cancel_on_interruption, std::optional<double> timeout_secs,
                                    bool cancellable_by_llm) {

@@ -2,8 +2,8 @@
 
 A browser client for the pipecat.cpp voice bots, built on [Pipecat UI](https://github.com/pipecat-ai/pipecat-ui)
 components (copied in as source, the way the shadcn registry installs them). It shows the agent's audio
-visualizer, the live transcript and session metrics, and has a **prompt** panel that sets the bot's prompt for the
-next session.
+visualizer, the live transcript and session metrics, and has a **prompt** panel that sets the bot's prompt. The LLM
+bots' system prompt can also be applied during a session.
 
 ```bash
 npm install

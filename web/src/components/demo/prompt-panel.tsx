@@ -1,3 +1,4 @@
+import { usePipecatClient } from "@pipecat-ai/client-react";
 import { useEffect, useState } from "react";
 
 import { Tray } from "@/components/demo/tray";
@@ -52,11 +53,31 @@ export function PromptPanel({
   settings,
   onChange,
   disabled,
+  live,
 }: {
   settings: BotSettings;
   onChange: (settings: BotSettings) => void;
   disabled: boolean;
+  /** In a session: the system prompt can still be changed, and applied to it. */
+  live: boolean;
 }) {
+  const client = usePipecatClient();
+  const [status, setStatus] = useState("");
+  const apply = async () => {
+    setStatus("Applying…");
+    try {
+      const reply = (await client?.sendClientRequest("set-system-prompt", {
+        system_prompt: settings.systemPrompt,
+      })) as { applied?: boolean } | undefined;
+      setStatus(
+        reply?.applied
+          ? "Applied. It takes effect from the next reply."
+          : "The bot rejected the prompt.",
+      );
+    } catch {
+      setStatus("No answer: this bot can't change the prompt during a session.");
+    }
+  };
   const [haruPreset, setHaruPreset] = useState("");
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
@@ -79,8 +100,8 @@ export function PromptPanel({
     >
       <div className="mx-auto flex max-h-[70svh] w-full max-w-2xl flex-col gap-4 overflow-y-auto p-4">
         <p className="text-muted-foreground">
-          Changes apply to the next session: disconnect, edit, then connect.
-          Each bot uses its own part.
+          Changes apply when you connect; the system prompt can also be applied
+          during a session. Each bot uses its own part.
         </p>
 
         <h2 className="text-agent-foreground text-lg">Haru (speech-to-speech)</h2>
@@ -148,11 +169,12 @@ export function PromptPanel({
         <Field label="System prompt">
           <select
             className={FIELD}
-            disabled={disabled}
+            disabled={disabled && !live}
             defaultValue=""
             onChange={(e) => {
               const p = LLM_PROMPTS.find((x) => x.id === e.target.value);
               if (p) onChange({ ...settings, systemPrompt: p.prompt });
+              setStatus("");
             }}
           >
             <option value="">Custom</option>
@@ -166,13 +188,29 @@ export function PromptPanel({
         <textarea
           rows={5}
           className={FIELD}
-          disabled={disabled}
+          disabled={disabled && !live}
           value={settings.systemPrompt}
           maxLength={4000}
-          onChange={(e) =>
-            onChange({ ...settings, systemPrompt: e.target.value })
-          }
+          onChange={(e) => {
+            onChange({ ...settings, systemPrompt: e.target.value });
+            setStatus("");
+          }}
         />
+        {live && (
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              className="bg-input border px-4 py-2 disabled:opacity-50"
+              disabled={!settings.systemPrompt.trim()}
+              onClick={() => void apply()}
+            >
+              Apply
+            </button>
+            <span role="status" className="text-muted-foreground">
+              {status}
+            </span>
+          </div>
+        )}
       </div>
     </Tray>
   );

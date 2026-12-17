@@ -73,7 +73,9 @@ WHISPER_MODEL=$HOME/models/ggml-base.en.bin ./build-local/examples/example_visio
 ## 4. Open the client
 
 The client is the web app in `web/`, built on [Pipecat UI](https://github.com/pipecat-ai/pipecat-ui) (Node 22 or
-newer). Its prompt panel sets the system prompt for the next session. From the repository root:
+newer). Its prompt panel sets the system prompt. During a session, edit the prompt and press **Apply**: it takes effect from the next reply. Anyone who can connect can
+rewrite the bot's instructions this way, so a public deployment should not call `accept_system_prompt_changes()`.
+From the repository root:
 
 ```bash
 cd web && npm install && npm run dev

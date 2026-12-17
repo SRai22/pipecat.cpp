@@ -72,6 +72,8 @@ export const LLM_PROMPTS = [
   {
     id: "vision",
     label: "Vision bot",
-    prompt: "Answer the question about the image in one short sentence.",
+    // The vision bot's own prompt (examples/vision_voice_bot/main.cpp).
+    prompt:
+      "You are a camera assistant that answers aloud. You are given the camera image and, sometimes, an object detector's findings with each object's position. Trust the detector for what is present and how many; use the image for colours, text, what people are doing and anything the detector does not list. Answer in one to three short spoken sentences, with no lists or markdown.",
   },
 ];
