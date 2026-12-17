@@ -8,6 +8,8 @@ before 1.0 may change the API and ABI between minor releases.
 ### Added
 - The web UI can change the system prompt during a session: `llamacpp_voice_bot`, `ovms_voice_bot` and
   `vision_voice_bot` accept the RTVI client message `set-system-prompt`.
+- `FrameProcessorOptions::keep_latest` makes a slow stage skip to the newest frame instead of building an ever-growing
+  backlog; `droppable_video()` selects camera frames, never one that answers an image request. `vision_voice_bot` uses it.
 - `example_vision_bench` times the per-frame steps of a vision bot (copy, clone, JPEG encode, resize) at 640x480 and 1080p.
 - `vision_voice_bot` streams its camera frames, with an optional object detector's boxes drawn on them, as MJPEG on port 7861,
   and the web UI shows them in a camera panel. `CAMERA=clip.mp4` (a looping file) makes a repeatable demo.

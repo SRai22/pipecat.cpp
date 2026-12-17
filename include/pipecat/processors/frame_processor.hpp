@@ -1,6 +1,7 @@
 // Base class for all frame processors.
 #pragma once
 
+#include <atomic>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -50,7 +51,16 @@ struct FrameProcessorOptions {
   /// Process frames as they are queued, without the input/process tasks.
   bool enable_direct_mode = false;
   std::unique_ptr<FrameProcessorMetrics> metrics;
+  /// Frames this test accepts are "latest wins": a new one replaces an older one of the same direction still
+  /// waiting in this processor's input queue, so a stage slower than its input skips ahead instead of building a
+  /// backlog (and a delay) that never ends. The frame being processed is not touched, and a frame queued with a
+  /// callback is never replaced. Not used in direct mode, which has no queue. See `droppable_video()`.
+  FrameTypeTest keep_latest;
 };
+
+/// For `FrameProcessorOptions::keep_latest`: raw camera frames (`InputImageRawFrame`), except one that answers an
+/// image request, whose result callback a vision function call is waiting for.
+FrameTypeTest droppable_video();
 
 /// Base class for all frame processors in the pipeline.
 ///
@@ -163,6 +173,8 @@ class FrameProcessor : public BaseObject, public std::enable_shared_from_this<Fr
 
   /// Whether a frame passing `test` is waiting in the process queue.
   bool has_queued_frame(const FrameTypeTest& test) const;
+  /// How many queued frames `FrameProcessorOptions::keep_latest` has replaced with newer ones so far.
+  uint64_t dropped_frames() const { return dropped_frames_; }
 
   /// Hold the StartFrame until `setup_finished()` (called by pipelines).
   void setup_started();
@@ -189,10 +201,13 @@ class FrameProcessor : public BaseObject, public std::enable_shared_from_this<Fr
   /// StartFrame first, then system frames, then the rest; each tier in arrival order.
   class InputQueue {
    public:
-    void put(QueueItem item);
+    explicit InputQueue(FrameTypeTest keep_latest = {}) : keep_latest_(std::move(keep_latest)) {}
+    /// Returns how many older queued frames the new one replaced (see `keep_latest`).
+    size_t put(QueueItem item);
     Awaitable<QueueItem> get();
 
    private:
+    FrameTypeTest keep_latest_;
     std::deque<QueueItem> start_, system_, other_;
     Condition cond_;
   };
@@ -232,6 +247,7 @@ class FrameProcessor : public BaseObject, public std::enable_shared_from_this<Fr
 
   bool should_block_system_frames_ = false;
   InputQueue input_queue_;
+  std::atomic<uint64_t> dropped_frames_{0};
   std::shared_ptr<Event> input_event_;
   Task input_frame_task_;
   Task pause_watcher_task_;

@@ -35,6 +35,37 @@ class SlowProcessor : public FrameProcessor {
   }
 };
 
+/// Takes 50 ms on each camera frame, which it handles right away as a system frame.
+class SlowVideoProcessor : public FrameProcessor {
+ public:
+  explicit SlowVideoProcessor(FrameTypeTest keep_latest = {})
+      : FrameProcessor({.keep_latest = std::move(keep_latest)}, "SlowVideoProcessor") {}
+  Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override {
+    co_await FrameProcessor::process_frame(frame, direction);
+    if (is<UserImageRawFrame>(frame)) co_await sleep(Seconds(0.05));
+    co_await push_frame(frame, direction);
+  }
+};
+
+/// `count` camera frames numbered in their metadata, as a camera sends them; `request` makes each answer an image request.
+std::vector<FramePtr> camera_frames(int count, bool request = false) {
+  std::vector<FramePtr> frames;
+  for (int i = 0; i < count; ++i) {
+    auto frame = std::make_shared<UserImageRawFrame>();
+    frame->metadata["n"] = i;
+    if (request) frame->request = std::make_shared<UserImageRequestFrame>();
+    frames.push_back(frame);
+  }
+  return frames;
+}
+
+std::vector<int> numbers_of(const std::vector<FramePtr>& frames) {
+  std::vector<int> numbers;
+  for (const auto& f : frames)
+    if (is<UserImageRawFrame>(f)) numbers.push_back(static_cast<int>(f->metadata.at("n").as_int64()));
+  return numbers;
+}
+
 /// Pushes an error upstream on every text frame.
 class FailingProcessor : public FrameProcessor {
  public:
@@ -192,6 +223,41 @@ BOOST_AUTO_TEST_CASE(jobs_between_workers) {
     BOOST_TEST((result->status == JobStatus::Completed));
     BOOST_TEST(result->response->at("value").as_int64() == 42);
   }());
+}
+
+BOOST_AUTO_TEST_CASE(without_keep_latest_a_slow_stage_builds_a_backlog) {
+  auto result = run_sync(run_test(std::make_shared<SlowVideoProcessor>(), {.frames_to_send = camera_frames(10)}));
+  BOOST_TEST(numbers_of(result.down).size() == 10u);
+}
+
+BOOST_AUTO_TEST_CASE(keep_latest_skips_ahead_to_the_newest_frame) {
+  auto stage = std::make_shared<SlowVideoProcessor>(droppable_video());
+  auto result = run_sync(run_test(stage, {.frames_to_send = camera_frames(20)}));
+  auto numbers = numbers_of(result.down);
+  BOOST_REQUIRE(!numbers.empty());
+  BOOST_TEST(numbers.size() <= 3u);
+  BOOST_TEST(numbers.back() == 19);  // the newest is never the one dropped
+  BOOST_TEST(std::is_sorted(numbers.begin(), numbers.end()));
+  BOOST_TEST(stage->dropped_frames() + numbers.size() == 20u);
+}
+
+BOOST_AUTO_TEST_CASE(keep_latest_never_drops_a_frame_that_answers_a_request) {
+  auto stage = std::make_shared<SlowVideoProcessor>(droppable_video());
+  auto result = run_sync(run_test(stage, {.frames_to_send = camera_frames(8, true)}));
+  BOOST_TEST(numbers_of(result.down).size() == 8u);
+  BOOST_TEST(stage->dropped_frames() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(keep_latest_leaves_other_frames_alone) {
+  auto frames = camera_frames(6);
+  frames.insert(frames.begin() + 2, std::make_shared<TextFrame>("a"));
+  frames.insert(frames.begin() + 5, std::make_shared<TextFrame>("b"));
+  auto result = run_sync(run_test(std::make_shared<SlowVideoProcessor>(droppable_video()), {.frames_to_send = frames}));
+  std::vector<std::string> texts;
+  for (const auto& f : result.down)
+    if (auto* t = frame_cast<TextFrame>(f)) texts.push_back(t->text);
+  BOOST_TEST((texts == std::vector<std::string>{"a", "b"}));
+  BOOST_TEST(numbers_of(result.down).back() == 5);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

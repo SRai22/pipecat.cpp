@@ -8,15 +8,17 @@ namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 // Queues
 //
 
-void FrameProcessor::InputQueue::put(QueueItem item) {
-  if (is<StartFrame>(item.frame)) {
-    start_.push_back(std::move(item));
-  } else if (is<SystemFrame>(item.frame)) {
-    system_.push_back(std::move(item));
-  } else {
-    other_.push_back(std::move(item));
+size_t FrameProcessor::InputQueue::put(QueueItem item) {
+  auto& q = is<StartFrame>(item.frame) ? start_ : is<SystemFrame>(item.frame) ? system_ : other_;
+  size_t dropped = 0;
+  if (keep_latest_ && !item.callback && keep_latest_(item.frame)) {
+    dropped = std::erase_if(q, [&](const QueueItem& old) {
+      return old.direction == item.direction && !old.callback && keep_latest_(old.frame);
+    });
   }
+  q.push_back(std::move(item));
   cond_.notify_one();
+  return dropped;
 }
 
 Awaitable<FrameProcessor::QueueItem> FrameProcessor::InputQueue::get() {
@@ -49,6 +51,14 @@ bool FrameProcessor::ProcessQueue::has_frame(const FrameTypeTest& test) const {
   return false;
 }
 
+FrameTypeTest droppable_video() {
+  return [](const FramePtr& frame) {
+    if (!is<InputImageRawFrame>(frame)) return false;
+    auto* user = frame_cast<UserImageRawFrame>(frame);
+    return !(user && user->request);
+  };
+}
+
 //
 // FrameProcessor
 //
@@ -56,7 +66,8 @@ bool FrameProcessor::ProcessQueue::has_frame(const FrameTypeTest& test) const {
 FrameProcessor::FrameProcessor(Options options, const char* type_name)
     : BaseObject(options.name ? *options.name : default_object_name(type_name)),
       enable_direct_mode_(options.enable_direct_mode),
-      metrics_(options.metrics ? std::move(options.metrics) : std::make_unique<FrameProcessorMetrics>()) {
+      metrics_(options.metrics ? std::move(options.metrics) : std::make_unique<FrameProcessorMetrics>()),
+      input_queue_(std::move(options.keep_latest)) {
   metrics_->set_processor_name(name());
   setup_done_.set();
   register_event_handler("on_before_process_frame", true);
@@ -192,7 +203,10 @@ Awaitable<void> FrameProcessor::queue_frame(FramePtr frame, FrameDirection direc
   }
 
   bool is_start = is<StartFrame>(frame);
-  input_queue_.put({std::move(frame), direction, std::move(callback)});
+  if (auto dropped = input_queue_.put({std::move(frame), direction, std::move(callback)})) {
+    if (dropped_frames_.fetch_add(dropped) == 0)
+      logger::warning("{}: slower than its input, replacing queued frames with newer ones", name());
+  }
 
   // Nothing drains the queue until the StartFrame is here and this processor
   // is set up; frames pushed earlier wait, and the StartFrame jumps ahead.

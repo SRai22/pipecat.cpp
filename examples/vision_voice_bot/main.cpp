@@ -184,7 +184,7 @@ Jpeg encode_jpeg(const UserImageRawFrame& image) {
 class WatchFrames : public FrameProcessor {
  public:
   WatchFrames(std::shared_ptr<Scene> scene, std::string detector_url)
-      : FrameProcessor({}, "WatchFrames"),
+      : FrameProcessor({.keep_latest = droppable_video()}, "WatchFrames"),
         scene_(std::move(scene)),
         detector_url_(std::move(detector_url)),
         busy_(std::make_shared<std::atomic<bool>>(false)) {}
@@ -219,7 +219,7 @@ class WatchFrames : public FrameProcessor {
 class AskAboutFrame : public FrameProcessor {
  public:
   AskAboutFrame(std::shared_ptr<Scene> scene, bool has_detector)
-      : FrameProcessor({}, "AskAboutFrame"), scene_(std::move(scene)), has_detector_(has_detector) {}
+      : FrameProcessor({.keep_latest = droppable_video()}, "AskAboutFrame"), scene_(std::move(scene)), has_detector_(has_detector) {}
 
   Awaitable<void> process_frame(FramePtr frame, FrameDirection direction) override {
     co_await FrameProcessor::process_frame(frame, direction);
