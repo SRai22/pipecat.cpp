@@ -351,7 +351,8 @@ Awaitable<std::optional<std::string>> GeminiLLMService::run_inference(const LLMC
                                                                       InferenceOptions options) {
   auto url = std::format("{}/models/{}:generateContent", gemini_.base_url, setting_string("model", gemini_.model));
   auto resolved = co_await resolve_files(context);
-  auto res = co_await HttpClient::request("POST", url, request_headers(), json::serialize(build_request(resolved, options)));
+  auto res = co_await HttpClient::request("POST", url, request_headers(), json::serialize(build_request(resolved, options)),
+                                          Seconds(options.timeout_secs.value_or(DEFAULT_INFERENCE_TIMEOUT_SECS)));
   auto v = json::parse(res.body).as_object();
   auto* cands = v.if_contains("candidates");
   if (!cands || !cands->is_array() || cands->as_array().empty()) co_return std::nullopt;
@@ -377,7 +378,8 @@ Awaitable<StructuredInferenceResult> GeminiLLMService::run_structured_inference(
   HttpResponse res;
   bool timed_out = false;
   try {
-    res = co_await wait_for(HttpClient::request("POST", url, request_headers(), body), Seconds(timeout));
+    res = co_await wait_for(HttpClient::request("POST", url, request_headers(), body, Seconds(timeout)),
+                            Seconds(timeout));
   } catch (const TimeoutError&) {
     timed_out = true;
   }

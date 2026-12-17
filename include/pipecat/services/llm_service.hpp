@@ -55,6 +55,9 @@ struct LLMServiceOptions {
 };
 
 /// Overrides for a one-shot inference (`run_inference()`).
+/// Whole-request limit for a non-streaming completion when `InferenceOptions::timeout_secs` is unset.
+inline constexpr double DEFAULT_INFERENCE_TIMEOUT_SECS = 120.0;
+
 struct InferenceOptions {
   /// Cap on the response length.
   std::optional<int> max_tokens;

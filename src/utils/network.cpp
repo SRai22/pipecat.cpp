@@ -204,7 +204,7 @@ void apply_headers(Request& req, const Url& u, const Headers& headers) {
   for (auto& [k, v] : headers) req.set(k, v);
 }
 
-/// Connects a plain or TLS stream and runs `fn(stream)`.
+/// Connects a plain or TLS stream and runs `fn(stream)`. The deadline stays armed, so `fn` is bound by it too.
 template <typename Fn>
 Awaitable<void> with_http_stream(const Url& u, Seconds timeout, Fn fn) {
   auto ex = co_await asio::this_coro::executor;
@@ -217,7 +217,6 @@ Awaitable<void> with_http_stream(const Url& u, Seconds timeout, Fn fn) {
       beast::get_lowest_layer(stream).expires_after(std::chrono::duration_cast<std::chrono::steady_clock::duration>(timeout));
       co_await beast::get_lowest_layer(stream).async_connect(endpoints, asio::use_awaitable);
       co_await stream.async_handshake(asio::ssl::stream_base::client, asio::use_awaitable);
-      beast::get_lowest_layer(stream).expires_never();
     } catch (...) {
       error = std::current_exception();
     }
@@ -233,7 +232,6 @@ Awaitable<void> with_http_stream(const Url& u, Seconds timeout, Fn fn) {
     try {
       stream.expires_after(std::chrono::duration_cast<std::chrono::steady_clock::duration>(timeout));
       co_await stream.async_connect(endpoints, asio::use_awaitable);
-      stream.expires_never();
     } catch (...) {
       error = std::current_exception();
     }
@@ -280,16 +278,22 @@ Awaitable<HttpResponse> HttpClient::request(std::string method, std::string url,
 }
 
 Awaitable<int> HttpClient::stream(std::string method, std::string url, Headers headers, std::string body,
-                                  std::function<Awaitable<void>(std::string_view)> on_data, Seconds connect_timeout) {
+                                  std::function<Awaitable<void>(std::string_view)> on_data, Seconds connect_timeout,
+                                  Seconds idle_timeout) {
   auto u = parse_url(url);
   auto req = make_request(method, u, headers, std::move(body));
   int status = 0;
   std::string error_body;
   co_await with_http_stream(u, connect_timeout, [&](auto& stream) -> Awaitable<void> {
+    auto arm = [&] {
+      beast::get_lowest_layer(stream).expires_after(std::chrono::duration_cast<std::chrono::steady_clock::duration>(idle_timeout));
+    };
+    arm();
     co_await http::async_write(stream, req, asio::use_awaitable);
     beast::flat_buffer buffer;
     http::response_parser<http::buffer_body> parser;
     parser.body_limit(boost::none);
+    arm();
     co_await http::async_read_header(stream, buffer, parser, asio::use_awaitable);
     status = static_cast<int>(parser.get().result_int());
     char chunk[8192];
@@ -297,6 +301,7 @@ Awaitable<int> HttpClient::stream(std::string method, std::string url, Headers h
       parser.get().body().data = chunk;
       parser.get().body().size = sizeof(chunk);
       beast::error_code ec;
+      arm();
       co_await http::async_read(stream, buffer, parser, asio::redirect_error(asio::use_awaitable, ec));
       if (ec && ec != http::error::need_buffer) throw boost::system::system_error(ec);
       std::string_view data(chunk, sizeof(chunk) - parser.get().body().size);

@@ -340,7 +340,8 @@ Awaitable<std::optional<std::string>> AnthropicLLMService::run_inference(const L
                                                                          InferenceOptions options) {
   auto resolved = co_await resolve_files(context);
   auto res = co_await HttpClient::request("POST", anthropic_.base_url + "/messages", request_headers(),
-                                          json::serialize(build_request(resolved, false, options)));
+                                          json::serialize(build_request(resolved, false, options)),
+                                          Seconds(options.timeout_secs.value_or(DEFAULT_INFERENCE_TIMEOUT_SECS)));
   auto v = json::parse(res.body).as_object();
   if (str_at(v, "stop_reason") == "refusal") co_return std::nullopt;
   std::string text;

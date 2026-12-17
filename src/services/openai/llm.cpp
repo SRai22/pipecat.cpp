@@ -160,7 +160,7 @@ Awaitable<std::optional<std::string>> OpenAILLMService::run_inference(const LLMC
   params["stream"] = false;
   params.erase("stream_options");
   auto res = co_await HttpClient::request("POST", openai_options_.base_url + "/chat/completions", request_headers(),
-                                          json::serialize(params));
+                                          json::serialize(params), Seconds(options.timeout_secs.value_or(DEFAULT_INFERENCE_TIMEOUT_SECS)));
   auto v = json::parse(res.body);
   auto& choices = v.as_object().at("choices").as_array();
   if (choices.empty()) co_return std::nullopt;
@@ -182,9 +182,10 @@ Awaitable<StructuredInferenceResult> OpenAILLMService::run_structured_inference(
   bool timed_out = false;
   try {
     if (options.timeout_secs) {
-      res = co_await wait_for(HttpClient::request("POST", url, request_headers(), body), Seconds(*options.timeout_secs));
+      res = co_await wait_for(HttpClient::request("POST", url, request_headers(), body, Seconds(*options.timeout_secs)),
+                              Seconds(*options.timeout_secs));
     } else {
-      res = co_await HttpClient::request("POST", url, request_headers(), body);
+      res = co_await HttpClient::request("POST", url, request_headers(), body, Seconds(options.timeout_secs.value_or(DEFAULT_INFERENCE_TIMEOUT_SECS)));
     }
   } catch (const TimeoutError&) {
     timed_out = true;

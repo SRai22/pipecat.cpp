@@ -28,6 +28,8 @@ before 1.0 may change the API and ABI between minor releases.
 - `ovms_voice_bot` is used with the web UI in `web/`, including its system-prompt panel; its `client.html` page is removed.
 
 ### Fixed
+- HTTP calls no longer hang on a server that stops answering: the timeout used to cover only connecting. It now
+  bounds the whole exchange for `HttpClient::request`, and each wait (120 s) for `HttpClient::stream`.
 - `LLMUpdateSettingsFrame` applies `system_instruction`; it was silently ignored.
 - `logger::set_level` is safe to call while other threads log (the level is now atomic).
 

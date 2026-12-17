@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 
+#include "pipecat/testing/mock_http_server.hpp"
 #include "pipecat/testing/utils.hpp"
 #include "pipecat/utils/network.hpp"
 
@@ -30,6 +31,25 @@ BOOST_AUTO_TEST_CASE(sse_events_split_across_chunks) {
 }
 
 BOOST_AUTO_TEST_CASE(url_encoding) { BOOST_TEST(url_encode("a b&c") == "a%20b%26c"); }
+
+BOOST_AUTO_TEST_CASE(stalled_server_times_out) {
+  run_sync([]() -> Awaitable<void> {
+    MockHttpServer server(co_await boost::asio::this_coro::executor, MockHttpResponse{.delay_secs = 1.0});
+    int timed_out = 0;
+    try {
+      co_await HttpClient::request("POST", server.url(), {}, "x", Seconds(0.2));
+    } catch (const boost::system::system_error&) {
+      ++timed_out;
+    }
+    try {
+      co_await HttpClient::stream("POST", server.url(), {}, "x", [](std::string_view) -> Awaitable<void> { co_return; },
+                                  Seconds(5), Seconds(0.2));
+    } catch (const boost::system::system_error&) {
+      ++timed_out;
+    }
+    BOOST_TEST(timed_out == 2);
+  }());
+}
 
 // Needs internet access: run with --run_test=network/live_https_request
 BOOST_AUTO_TEST_CASE(live_https_request, *boost::unit_test::disabled()) {

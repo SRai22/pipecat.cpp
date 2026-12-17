@@ -65,14 +65,15 @@ class HttpClient {
  public:
   /// Sends a request and reads the whole response. Non-2xx responses throw
   /// HttpError carrying the status and body; connection failures throw
-  /// ConnectionError.
+  /// ConnectionError. `timeout` bounds the whole exchange.
   static Awaitable<HttpResponse> request(std::string method, std::string url, Headers headers = {},
                                          std::string body = {}, Seconds timeout = Seconds(30));
 
   /// Sends a request and hands the response body to `on_data` as it arrives.
+  /// `idle_timeout` bounds each wait on the server, not the whole response.
   static Awaitable<int> stream(std::string method, std::string url, Headers headers, std::string body,
                                std::function<Awaitable<void>(std::string_view)> on_data,
-                               Seconds connect_timeout = Seconds(30));
+                               Seconds connect_timeout = Seconds(30), Seconds idle_timeout = Seconds(120));
 
   static Awaitable<HttpResponse> post_json(std::string url, Headers headers, std::string json_body) {
     headers.emplace_back("Content-Type", "application/json");

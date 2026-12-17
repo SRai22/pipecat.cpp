@@ -214,7 +214,8 @@ Awaitable<json::object> ElevenLabsSTTService::transcribe(std::string wav) {
   HttpResponse response;
   std::exception_ptr timed_out;
   try {
-    response = co_await wait_for(HttpClient::post_multipart(build_url(), std::move(headers), std::move(form)),
+    response = co_await wait_for(HttpClient::post_multipart(build_url(), std::move(headers), std::move(form),
+                                                             Seconds(eleven_.request_timeout_secs)),
                                  Seconds(eleven_.request_timeout_secs));
   } catch (const TimeoutError&) {
     timed_out = std::current_exception();
