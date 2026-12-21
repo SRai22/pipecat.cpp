@@ -289,8 +289,50 @@ http::request<http::string_body> make_request(const std::string& method, const U
 
 }  // namespace
 
+namespace {
+
+bool is_retryable(const std::exception_ptr& e) {
+  try {
+    std::rethrow_exception(e);
+  } catch (const HttpError& he) {
+    auto s = he.status();
+    return s == 429 || s == 500 || s == 502 || s == 503 || s == 504;
+  } catch (const WebsocketClosed&) {
+    return false;
+  } catch (const ConnectionError&) {
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+/// Runs `attempt` again after a retryable failure, waiting 0.25 s, then 0.5 s, and so on. `may_retry` lets the
+/// caller refuse once an attempt has had an effect it can't repeat.
+template <typename Attempt, typename MayRetry>
+auto with_retries(int retries, Attempt attempt, MayRetry may_retry) -> decltype(attempt()) {
+  for (int n = 0;; ++n) {
+    std::exception_ptr error;
+    try {
+      co_return co_await attempt();
+    } catch (...) {
+      error = std::current_exception();
+    }
+    if (n >= retries || is_cancellation(error) || !is_retryable(error) || !may_retry()) std::rethrow_exception(error);
+    logger::warning("HTTP call failed ({}), retrying {}/{}", exception_message(error), n + 1, retries);
+    co_await sleep(Seconds(0.25 * (1 << n)));
+  }
+}
+
+}  // namespace
+
 Awaitable<HttpResponse> HttpClient::request(std::string method, std::string url, Headers headers, std::string body,
-                                            Seconds timeout) {
+                                            Seconds timeout, int retries) {
+  co_return co_await with_retries(
+      retries, [&] { return request_once(method, url, headers, body, timeout); }, [] { return true; });
+}
+
+Awaitable<HttpResponse> HttpClient::request_once(std::string method, std::string url, Headers headers, std::string body,
+                                                 Seconds timeout) {
   auto u = parse_url(url);
   require_tls_for_credentials(u, headers);
   auto req = make_request(method, u, headers, std::move(body));
@@ -311,7 +353,20 @@ Awaitable<HttpResponse> HttpClient::request(std::string method, std::string url,
 
 Awaitable<int> HttpClient::stream(std::string method, std::string url, Headers headers, std::string body,
                                   std::function<Awaitable<void>(std::string_view)> on_data, Seconds connect_timeout,
-                                  Seconds idle_timeout) {
+                                  Seconds idle_timeout, int retries) {
+  bool delivered = false;
+  auto counted = [&](std::string_view data) -> Awaitable<void> {
+    delivered = true;
+    co_await on_data(data);
+  };
+  co_return co_await with_retries(
+      retries, [&] { return stream_once(method, url, headers, body, counted, connect_timeout, idle_timeout); },
+      [&] { return !delivered; });
+}
+
+Awaitable<int> HttpClient::stream_once(std::string method, std::string url, Headers headers, std::string body,
+                                       std::function<Awaitable<void>(std::string_view)> on_data, Seconds connect_timeout,
+                                       Seconds idle_timeout) {
   auto u = parse_url(url);
   require_tls_for_credentials(u, headers);
   auto req = make_request(method, u, headers, std::move(body));

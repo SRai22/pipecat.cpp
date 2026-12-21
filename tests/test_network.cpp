@@ -51,6 +51,50 @@ BOOST_AUTO_TEST_CASE(stalled_server_times_out) {
   }());
 }
 
+BOOST_AUTO_TEST_CASE(a_busy_server_is_retried_but_a_bad_request_is_not) {
+  run_sync([]() -> Awaitable<void> {
+    auto ex = co_await boost::asio::this_coro::executor;
+    int calls = 0;
+    MockHttpServer flaky(ex, [&](const MockHttpRequest&) {
+      MockHttpResponse r;
+      r.status = ++calls < 3 ? 503 : 200;
+      r.body = "{}";
+      return r;
+    });
+    auto ok = co_await HttpClient::request("POST", flaky.url(), {}, "x");
+    BOOST_TEST(ok.status == 200);
+    BOOST_TEST(calls == 3);
+
+    int bad_calls = 0;
+    MockHttpServer bad(ex, [&](const MockHttpRequest&) {
+      ++bad_calls;
+      return MockHttpResponse{.status = 400};
+    });
+    int status = 0;
+    try {
+      co_await HttpClient::request("POST", bad.url(), {}, "x");
+    } catch (const HttpError& e) {
+      status = e.status();
+    }
+    BOOST_TEST(status == 400);
+    BOOST_TEST(bad_calls == 1);
+
+    int down_calls = 0;
+    MockHttpServer down(ex, [&](const MockHttpRequest&) {
+      ++down_calls;
+      return MockHttpResponse{.status = 429};
+    });
+    status = 0;
+    try {
+      co_await HttpClient::stream("POST", down.url(), {}, "x", [](std::string_view) -> Awaitable<void> { co_return; });
+    } catch (const HttpError& e) {
+      status = e.status();
+    }
+    BOOST_TEST(status == 429);
+    BOOST_TEST(down_calls == 3);  // the first try and two retries
+  }());
+}
+
 BOOST_AUTO_TEST_CASE(credentials_need_tls_off_the_local_network) {
   auto sends = [](const std::string& url) {
     try {

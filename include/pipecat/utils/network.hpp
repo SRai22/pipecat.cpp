@@ -65,15 +65,17 @@ class HttpClient {
  public:
   /// Sends a request and reads the whole response. Non-2xx responses throw
   /// HttpError carrying the status and body; connection failures throw
-  /// ConnectionError. `timeout` bounds the whole exchange.
+  /// ConnectionError. `timeout` bounds the whole exchange. A failure to connect, or a 429, 500, 502, 503 or 504
+  /// answer, is retried up to `retries` times with a short backoff; a timeout never is.
   static Awaitable<HttpResponse> request(std::string method, std::string url, Headers headers = {},
-                                         std::string body = {}, Seconds timeout = Seconds(30));
+                                         std::string body = {}, Seconds timeout = Seconds(30), int retries = 2);
 
   /// Sends a request and hands the response body to `on_data` as it arrives.
-  /// `idle_timeout` bounds each wait on the server, not the whole response.
+  /// `idle_timeout` bounds each wait on the server, not the whole response. Retries as `request()` does, but only
+  /// while no data has reached `on_data`.
   static Awaitable<int> stream(std::string method, std::string url, Headers headers, std::string body,
                                std::function<Awaitable<void>(std::string_view)> on_data,
-                               Seconds connect_timeout = Seconds(30), Seconds idle_timeout = Seconds(120));
+                               Seconds connect_timeout = Seconds(30), Seconds idle_timeout = Seconds(120), int retries = 2);
 
   static Awaitable<HttpResponse> post_json(std::string url, Headers headers, std::string json_body) {
     headers.emplace_back("Content-Type", "application/json");
@@ -82,10 +84,17 @@ class HttpClient {
 
   /// POSTs a multipart form. Same error behavior as `request()`.
   static Awaitable<HttpResponse> post_multipart(std::string url, Headers headers, MultipartForm form,
-                                                Seconds timeout = Seconds(30)) {
+                                                Seconds timeout = Seconds(30), int retries = 2) {
     headers.emplace_back("Content-Type", form.content_type());
-    co_return co_await request("POST", std::move(url), std::move(headers), form.body(), timeout);
+    co_return co_await request("POST", std::move(url), std::move(headers), form.body(), timeout, retries);
   }
+
+ private:
+  static Awaitable<HttpResponse> request_once(std::string method, std::string url, Headers headers, std::string body,
+                                              Seconds timeout);
+  static Awaitable<int> stream_once(std::string method, std::string url, Headers headers, std::string body,
+                                    std::function<Awaitable<void>(std::string_view)> on_data, Seconds connect_timeout,
+                                    Seconds idle_timeout);
 };
 
 /// Splits a Server-Sent Events stream into events.

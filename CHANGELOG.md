@@ -28,6 +28,9 @@ before 1.0 may change the API and ABI between minor releases.
 - `ovms_voice_bot` is used with the web UI in `web/`, including its system-prompt panel; its `client.html` page is removed.
 
 ### Fixed
+- `HttpClient::request`, `stream` and `post_multipart` retry twice (0.25 s, then 0.5 s) after a failed connection or a 429,
+  500, 502, 503 or 504 answer. A timeout is never retried, nor a stream that has already delivered data. Pass `retries = 0`
+  to turn it off.
 - `HttpClient` and `WebsocketClient` refuse to send an API key (an `Authorization` or `*-key` header) over `http://` or `ws://`
   to a public host, and throw `InsecureUrlError`. `localhost`, loopback, private addresses and single-label names such as a
   compose service still work.
