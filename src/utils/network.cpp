@@ -197,6 +197,37 @@ void set_sni(beast::ssl_stream<beast::tcp_stream>& s, const std::string& host) {
   s.set_verify_callback(asio::ssl::host_name_verification(host));
 }
 
+bool carries_credential(const Headers& headers) {
+  for (auto& [k, v] : headers) {
+    std::string name = k;
+    for (auto& ch : name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (name == "authorization" || name == "proxy-authorization" || name == "api-key" || name.ends_with("-api-key") ||
+        name.ends_with("-key"))
+      return true;
+  }
+  return false;
+}
+
+// shortcut: judged from the host's spelling, not its DNS answer; use a TLS URL for a private name that looks public.
+bool is_local_host(const std::string& host) {
+  if (host == "localhost" || host == "[::1]" || host == "::1" || host.ends_with(".localhost") || host.ends_with(".local"))
+    return true;
+  if (host.starts_with("127.") || host.starts_with("10.") || host.starts_with("192.168.")) return true;
+  if (host.starts_with("172.")) {
+    int second = std::atoi(host.c_str() + 4);
+    if (second >= 16 && second <= 31) return true;
+  }
+  // A single label is a container or LAN name (compose service, NAS), never a public site.
+  return host.find('.') == std::string::npos && host.find(':') == std::string::npos;
+}
+
+/// Keeps an API key off the open internet: a request that carries one must use TLS unless it stays on this
+/// machine or network.
+void require_tls_for_credentials(const Url& u, const Headers& headers) {
+  if (!u.secure() && carries_credential(headers) && !is_local_host(u.host))
+    throw InsecureUrlError("refusing to send credentials to " + u.host + " over " + u.scheme + "://; use https or wss");
+}
+
 template <typename Request>
 void apply_headers(Request& req, const Url& u, const Headers& headers) {
   req.set(http::field::host, u.host);
@@ -261,6 +292,7 @@ http::request<http::string_body> make_request(const std::string& method, const U
 Awaitable<HttpResponse> HttpClient::request(std::string method, std::string url, Headers headers, std::string body,
                                             Seconds timeout) {
   auto u = parse_url(url);
+  require_tls_for_credentials(u, headers);
   auto req = make_request(method, u, headers, std::move(body));
   HttpResponse out;
   co_await with_http_stream(u, timeout, [&](auto& stream) -> Awaitable<void> {
@@ -281,6 +313,7 @@ Awaitable<int> HttpClient::stream(std::string method, std::string url, Headers h
                                   std::function<Awaitable<void>(std::string_view)> on_data, Seconds connect_timeout,
                                   Seconds idle_timeout) {
   auto u = parse_url(url);
+  require_tls_for_credentials(u, headers);
   auto req = make_request(method, u, headers, std::move(body));
   int status = 0;
   std::string error_body;
@@ -463,6 +496,7 @@ Awaitable<std::unique_ptr<WebsocketClient>> WebsocketClient::accept(asio::ip::tc
 
 Awaitable<std::unique_ptr<WebsocketClient>> WebsocketClient::connect(std::string url, Headers headers, Seconds timeout) {
   auto u = parse_url(url);
+  require_tls_for_credentials(u, headers);
   auto ex = co_await asio::this_coro::executor;
   auto endpoints = co_await resolve(u);
   auto dur = std::chrono::duration_cast<std::chrono::steady_clock::duration>(timeout);

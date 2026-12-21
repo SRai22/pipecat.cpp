@@ -51,6 +51,35 @@ BOOST_AUTO_TEST_CASE(stalled_server_times_out) {
   }());
 }
 
+BOOST_AUTO_TEST_CASE(credentials_need_tls_off_the_local_network) {
+  auto sends = [](const std::string& url) {
+    try {
+      run_sync(HttpClient::request("GET", url, {{"Authorization", "Bearer k"}}, {}, Seconds(0.2)));
+    } catch (const InsecureUrlError&) {
+      return false;
+    } catch (...) {
+    }
+    return true;  // got past the guard (then failed to connect, which is fine here)
+  };
+  BOOST_TEST(!sends("http://api.example.com/v1"));
+  BOOST_TEST(!sends("http://8.8.8.8/v1"));
+  BOOST_TEST(!sends("http://172.32.0.1/v1"));
+  BOOST_TEST(sends("http://localhost:1/v1"));
+  BOOST_TEST(sends("http://127.0.0.1:1/v1"));
+  BOOST_TEST(sends("http://ovms:1/v1"));
+  BOOST_TEST(sends("http://172.20.0.2:1/v1"));
+  BOOST_CHECK_THROW(run_sync(WebsocketClient::connect("ws://api.example.com/x", {{"xi-api-key", "k"}})), InsecureUrlError);
+  // No credential, no guard.
+  bool refused = false;
+  try {
+    run_sync(HttpClient::request("GET", "http://203.0.113.1/", {}, {}, Seconds(0.2)));
+  } catch (const InsecureUrlError&) {
+    refused = true;
+  } catch (...) {
+  }
+  BOOST_TEST(!refused);
+}
+
 // Needs internet access: run with --run_test=network/live_https_request
 BOOST_AUTO_TEST_CASE(live_https_request, *boost::unit_test::disabled()) {
   auto res = run_sync(HttpClient::request("GET", "https://www.google.com/"));

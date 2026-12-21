@@ -50,6 +50,12 @@ class ConnectionError : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+/// A request that carries an API key was aimed at a non-TLS URL on a public host. Never retried.
+class InsecureUrlError : public std::invalid_argument {
+ public:
+  using std::invalid_argument::invalid_argument;
+};
+
 /// The peer closed the WebSocket with a normal close handshake.
 class WebsocketClosed : public ConnectionError {
  public:

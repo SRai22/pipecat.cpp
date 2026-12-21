@@ -72,6 +72,8 @@ ErrorCategory classify_http_exception(const std::exception_ptr& e) {
       std::rethrow_exception(e);
     } catch (const HttpError& he) {
       if (is_content_filter_rejection(he)) return ErrorCategory::ContentFiltered;
+    } catch (const InsecureUrlError&) {
+      return ErrorCategory::InvalidRequest;
     } catch (...) {
     }
   }

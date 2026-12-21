@@ -28,6 +28,9 @@ before 1.0 may change the API and ABI between minor releases.
 - `ovms_voice_bot` is used with the web UI in `web/`, including its system-prompt panel; its `client.html` page is removed.
 
 ### Fixed
+- `HttpClient` and `WebsocketClient` refuse to send an API key (an `Authorization` or `*-key` header) over `http://` or `ws://`
+  to a public host, and throw `InsecureUrlError`. `localhost`, loopback, private addresses and single-label names such as a
+  compose service still work.
 - HTTP calls no longer hang on a server that stops answering: the timeout used to cover only connecting. It now
   bounds the whole exchange for `HttpClient::request`, and each wait (120 s) for `HttpClient::stream`.
 - `LLMUpdateSettingsFrame` applies `system_instruction`; it was silently ignored.
