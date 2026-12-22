@@ -4,6 +4,7 @@
 
 #include "pipecat/testing/mock_http_server.hpp"
 #include "pipecat/testing/utils.hpp"
+#include "pipecat/utils/logger.hpp"
 #include "pipecat/utils/network.hpp"
 
 using namespace pipecat;
@@ -129,6 +130,24 @@ BOOST_AUTO_TEST_CASE(retry_after_sets_the_wait_and_a_long_one_gives_up) {
     BOOST_REQUIRE(asked);
     BOOST_TEST(*asked == 60.0);
   }());
+}
+
+BOOST_AUTO_TEST_CASE(the_retry_warning_masks_a_key_in_the_error_body) {
+  std::string logged;
+  logger::set_sink([&](logger::Level, std::string_view message) { logged += message; });
+  run_sync([]() -> Awaitable<void> {
+    int calls = 0;
+    MockHttpServer server(co_await boost::asio::this_coro::executor, [&](const MockHttpRequest&) {
+      MockHttpResponse r;
+      r.status = ++calls < 2 ? 503 : 200;
+      r.body = R"({"api_key": "hunter2secret"})";
+      return r;
+    });
+    co_await HttpClient::request("POST", server.url(), {}, "x");
+  }());
+  logger::set_sink({});
+  BOOST_TEST(logged.find("retrying") != std::string::npos);
+  BOOST_TEST(logged.find("hunter2secret") == std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(credentials_need_tls_off_the_local_network) {

@@ -21,6 +21,7 @@
 
 #include "pipecat/utils/errors.hpp"
 #include "pipecat/utils/logger.hpp"
+#include "pipecat/utils/security/redaction.hpp"
 
 namespace pipecat::inline PIPECAT_ABI_NAMESPACE {
 
@@ -335,7 +336,7 @@ auto with_retries(int retries, Attempt attempt, MayRetry may_retry) -> decltype(
       error = std::current_exception();
     }
     if (n >= retries || is_cancellation(error) || !is_retryable(error) || !may_retry()) std::rethrow_exception(error);
-    logger::warning("HTTP call failed ({}), retrying {}/{}", exception_message(error), n + 1, retries);
+    logger::warning("HTTP call failed ({}), retrying {}/{}", redact_secrets(exception_message(error)), n + 1, retries);
     double wait = 0.25 * (1 << n);
     try {
       std::rethrow_exception(error);
