@@ -37,6 +37,8 @@ class GeminiLLMAdapter : public BaseLLMAdapter {
 struct GeminiLLMOptions {
   std::string api_key;
   std::string base_url = "https://generativelanguage.googleapis.com/v1beta";
+  /// How long a streamed reply may go silent before the call fails (and is retried when nothing has arrived).
+  double stream_idle_timeout_secs = 120.0;
   std::string model = "gemini-3.8-flash";
   /// Thinking tokens, sent as `thinkingConfig.thinkingBudget` (0 asks for no thinking, which is the
   /// fastest for voice). Ignored when `thinking_level` is set; unset sends no budget.

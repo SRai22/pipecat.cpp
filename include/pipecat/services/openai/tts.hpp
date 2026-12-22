@@ -15,6 +15,8 @@ inline constexpr int OPENAI_TTS_SAMPLE_RATE = 24000;
 struct OpenAITTSOptions {
   std::string api_key;
   std::string base_url = "https://api.openai.com/v1";
+  /// How long a streamed reply may go silent before the call fails (and is retried when nothing has arrived).
+  double stream_idle_timeout_secs = 120.0;
   std::string model = "gpt-4o-mini-tts";
   std::string voice = "alloy";
   std::optional<std::string> instructions;

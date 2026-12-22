@@ -22,6 +22,8 @@ before 1.0 may change the API and ABI between minor releases.
   them). Once it returns, the previous sink is not running, so a host can clear it before tearing down.
 
 ### Changed
+- `OpenAILLMOptions`, `OpenAITTSOptions`, `AnthropicLLMOptions` and `GeminiLLMOptions` have `stream_idle_timeout_secs` (120 by
+  default): how long a streamed reply may go silent before the call fails.
 - `vision_voice_bot` encodes each camera frame as JPEG once and shares it between the stream, the detector and the model
   (it was three encodes), and no longer draws the boxes itself: the web UI draws them from the new `/detections.json`
   on the stream port. Resizing an output image no longer makes two extra copies of its pixels.

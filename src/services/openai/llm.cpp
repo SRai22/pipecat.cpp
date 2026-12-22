@@ -123,7 +123,8 @@ Awaitable<void> OpenAILLMService::process_context(LLMContextPtr context) {
               co_await push_llm_text(std::string(content->as_string()));
             }
           }
-        });
+        },
+        Seconds(30), Seconds(openai_options_.stream_idle_timeout_secs));
   } catch (...) {
     error = std::current_exception();
   }

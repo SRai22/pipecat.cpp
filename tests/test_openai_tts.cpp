@@ -21,14 +21,16 @@ struct Run {
   size_t errors = 0;
 };
 
-Awaitable<Run> speak(std::string body) {
+Awaitable<Run> speak(std::string body, double delay_secs = 0, double idle_timeout_secs = 120) {
   auto ex = co_await asio::this_coro::executor;
   MockHttpResponse response;
   response.body = std::move(body);
+  response.delay_secs = delay_secs;
   MockHttpServer server(ex, std::move(response));
   OpenAITTSOptions options;
   options.base_url = "http://127.0.0.1:" + std::to_string(server.port()) + "/v3";
   options.tts.sample_rate = 24000;
+  options.stream_idle_timeout_secs = idle_timeout_secs;
   RunTestOptions run_options;
   run_options.frames_to_send = {std::make_shared<TTSSpeakFrame>("Hello there.")};
   auto result = co_await run_test(std::make_shared<OpenAITTSService>(std::move(options)), std::move(run_options));
@@ -62,6 +64,13 @@ std::string float_wav(std::vector<float> v) {
 }  // namespace
 
 BOOST_AUTO_TEST_SUITE(openai_tts)
+
+BOOST_AUTO_TEST_CASE(a_silent_server_fails_after_the_idle_timeout) {
+  auto run = run_sync(speak("ignored", 1.0, 0.2));
+  BOOST_TEST(run.errors >= 1u);  // the timeout, then the empty context
+  BOOST_TEST(run.requests.size() == 1u);  // a timeout is not retried
+  BOOST_TEST(run.audio.empty());
+}
 
 BOOST_AUTO_TEST_CASE(raw_pcm_passes_through_and_no_key_sends_no_header) {
   auto pcm = samples({1, -2, 3, -4});

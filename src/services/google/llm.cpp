@@ -325,7 +325,8 @@ Awaitable<void> GeminiLLMService::process_context(LLMContextPtr context) {
               if (auto r = str_at(cand, "finishReason"); !r.empty()) finish_reason = r;
             }
           }
-        });
+        },
+        Seconds(30), Seconds(gemini_.stream_idle_timeout_secs));
   } catch (...) {
     error = std::current_exception();
   }

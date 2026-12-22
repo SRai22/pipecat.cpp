@@ -13,6 +13,8 @@ struct OpenAILLMOptions {
   std::string api_key;
   /// Chat completions endpoint base; any OpenAI-compatible server works.
   std::string base_url = "https://api.openai.com/v1";
+  /// How long a streamed reply may go silent before the call fails (and is retried when nothing has arrived).
+  double stream_idle_timeout_secs = 120.0;
   std::string model = "gpt-4.1";
   /// Extra settings sent with each request (temperature, max_tokens, seed, ...).
   boost::json::object settings;

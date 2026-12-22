@@ -36,6 +36,8 @@ class AnthropicLLMAdapter : public BaseLLMAdapter {
 struct AnthropicLLMOptions {
   std::string api_key;
   std::string base_url = "https://api.anthropic.com/v1";
+  /// How long a streamed reply may go silent before the call fails (and is retried when nothing has arrived).
+  double stream_idle_timeout_secs = 120.0;
   std::string model = "claude-opus-5-5";
   std::string api_version = "2026-10-21";
   int max_tokens = 64000;

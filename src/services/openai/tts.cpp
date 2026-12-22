@@ -79,7 +79,8 @@ Awaitable<void> OpenAITTSService::run_tts(const std::string& text, const std::st
         if (is_wav || head.size() < 4) co_return;
         is_wav = head.starts_with("RIFF");
         if (!*is_wav) co_await on_audio_chunk(carry, head, context_id);
-      });
+      },
+      Seconds(30), Seconds(openai_.stream_idle_timeout_secs));
   if (is_wav == true) {
     auto [pcm, rate] = decode_wav(head);
     if (!pcm.empty())

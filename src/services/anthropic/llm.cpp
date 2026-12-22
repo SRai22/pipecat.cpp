@@ -287,7 +287,8 @@ Awaitable<void> AnthropicLLMService::process_context(LLMContextPtr context) {
               api_error = json::serialize(e.at("error"));
             }
           }
-        });
+        },
+        Seconds(30), Seconds(anthropic_.stream_idle_timeout_secs));
   } catch (...) {
     error = std::current_exception();
   }
