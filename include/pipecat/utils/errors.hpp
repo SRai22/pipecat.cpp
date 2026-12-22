@@ -33,15 +33,18 @@ const char* to_string(ErrorCategory category);
 /// An HTTP (or websocket handshake) failure carrying the provider's status code.
 class HttpError : public std::runtime_error {
  public:
-  HttpError(int status, const std::string& message, std::string body = {})
-      : std::runtime_error(message), status_(status), body_(std::move(body)) {}
+  HttpError(int status, const std::string& message, std::string body = {}, std::optional<double> retry_after_secs = {})
+      : std::runtime_error(message), status_(status), body_(std::move(body)), retry_after_(retry_after_secs) {}
   int status() const { return status_; }
   /// The response body, when the throwing site kept it.
   const std::string& body() const { return body_; }
+  /// Seconds the server's `Retry-After` header asked the client to wait, if it sent one.
+  std::optional<double> retry_after_secs() const { return retry_after_; }
 
  private:
   int status_;
   std::string body_;
+  std::optional<double> retry_after_;
 };
 
 /// The service could not be reached.

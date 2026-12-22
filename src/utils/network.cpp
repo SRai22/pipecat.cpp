@@ -7,6 +7,8 @@
 #include <boost/beast/websocket.hpp>
 #include <boost/beast/websocket/ssl.hpp>
 
+#include <boost/algorithm/string/predicate.hpp>
+
 #include <cctype>
 #include <format>
 #include <random>
@@ -291,11 +293,26 @@ http::request<http::string_body> make_request(const std::string& method, const U
 
 namespace {
 
+// shortcut: only the delta-seconds form of Retry-After; an HTTP date is ignored (the plain backoff applies).
+std::optional<double> parse_retry_after(const Headers& headers) {
+  for (auto& [k, v] : headers) {
+    if (!boost::iequals(k, "retry-after")) continue;
+    char* end = nullptr;
+    double secs = std::strtod(v.c_str(), &end);
+    if (end != v.c_str() && *end == '\0' && secs >= 0) return secs;
+  }
+  return std::nullopt;
+}
+
+// A server that asks for longer than this is not going to answer within a voice turn.
+constexpr double MAX_RETRY_WAIT_SECS = 5.0;
+
 bool is_retryable(const std::exception_ptr& e) {
   try {
     std::rethrow_exception(e);
   } catch (const HttpError& he) {
     auto s = he.status();
+    if (he.retry_after_secs() && *he.retry_after_secs() > MAX_RETRY_WAIT_SECS) return false;
     return s == 429 || s == 500 || s == 502 || s == 503 || s == 504;
   } catch (const WebsocketClosed&) {
     return false;
@@ -319,7 +336,14 @@ auto with_retries(int retries, Attempt attempt, MayRetry may_retry) -> decltype(
     }
     if (n >= retries || is_cancellation(error) || !is_retryable(error) || !may_retry()) std::rethrow_exception(error);
     logger::warning("HTTP call failed ({}), retrying {}/{}", exception_message(error), n + 1, retries);
-    co_await sleep(Seconds(0.25 * (1 << n)));
+    double wait = 0.25 * (1 << n);
+    try {
+      std::rethrow_exception(error);
+    } catch (const HttpError& he) {
+      if (he.retry_after_secs()) wait = std::max(wait, *he.retry_after_secs());
+    } catch (...) {
+    }
+    co_await sleep(Seconds(wait));
   }
 }
 
@@ -347,7 +371,8 @@ Awaitable<HttpResponse> HttpClient::request_once(std::string method, std::string
     out.body = std::move(res.body());
   });
   if (out.status < 200 || out.status >= 300)
-    throw HttpError(out.status, std::format("HTTP {} from {}: {}", out.status, u.host, out.body), out.body);
+    throw HttpError(out.status, std::format("HTTP {} from {}: {}", out.status, u.host, out.body), out.body,
+                    parse_retry_after(out.headers));
   co_return out;
 }
 
@@ -371,6 +396,7 @@ Awaitable<int> HttpClient::stream_once(std::string method, std::string url, Head
   require_tls_for_credentials(u, headers);
   auto req = make_request(method, u, headers, std::move(body));
   int status = 0;
+  Headers response_headers;
   std::string error_body;
   co_await with_http_stream(u, connect_timeout, [&](auto& stream) -> Awaitable<void> {
     auto arm = [&] {
@@ -384,6 +410,7 @@ Awaitable<int> HttpClient::stream_once(std::string method, std::string url, Head
     arm();
     co_await http::async_read_header(stream, buffer, parser, asio::use_awaitable);
     status = static_cast<int>(parser.get().result_int());
+    for (auto& f : parser.get()) response_headers.emplace_back(std::string(f.name_string()), std::string(f.value()));
     char chunk[8192];
     while (!parser.is_done()) {
       parser.get().body().data = chunk;
@@ -401,7 +428,8 @@ Awaitable<int> HttpClient::stream_once(std::string method, std::string url, Head
       }
     }
   });
-  if (status < 200 || status >= 300) throw HttpError(status, std::format("HTTP {} from {}: {}", status, u.host, error_body), error_body);
+  if (status < 200 || status >= 300) throw HttpError(status, std::format("HTTP {} from {}: {}", status, u.host, error_body), error_body,
+                                                             parse_retry_after(response_headers));
   co_return status;
 }
 

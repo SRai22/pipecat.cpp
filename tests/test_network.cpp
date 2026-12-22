@@ -1,5 +1,7 @@
 #include <boost/test/unit_test.hpp>
 
+#include <chrono>
+
 #include "pipecat/testing/mock_http_server.hpp"
 #include "pipecat/testing/utils.hpp"
 #include "pipecat/utils/network.hpp"
@@ -92,6 +94,40 @@ BOOST_AUTO_TEST_CASE(a_busy_server_is_retried_but_a_bad_request_is_not) {
     }
     BOOST_TEST(status == 429);
     BOOST_TEST(down_calls == 3);  // the first try and two retries
+  }());
+}
+
+BOOST_AUTO_TEST_CASE(retry_after_sets_the_wait_and_a_long_one_gives_up) {
+  run_sync([]() -> Awaitable<void> {
+    auto ex = co_await boost::asio::this_coro::executor;
+    int calls = 0;
+    MockHttpServer limited(ex, [&](const MockHttpRequest&) {
+      MockHttpResponse r;
+      r.status = ++calls < 2 ? 429 : 200;
+      r.headers.emplace_back("Retry-After", "1");
+      return r;
+    });
+    auto start = std::chrono::steady_clock::now();
+    co_await HttpClient::request("POST", limited.url(), {}, "x");
+    BOOST_TEST((std::chrono::steady_clock::now() - start >= std::chrono::milliseconds(950)));
+
+    int long_calls = 0;
+    MockHttpServer slow(ex, [&](const MockHttpRequest&) {
+      ++long_calls;
+      MockHttpResponse r;
+      r.status = 429;
+      r.headers.emplace_back("Retry-After", "60");
+      return r;
+    });
+    std::optional<double> asked;
+    try {
+      co_await HttpClient::request("POST", slow.url(), {}, "x");
+    } catch (const HttpError& e) {
+      asked = e.retry_after_secs();
+    }
+    BOOST_TEST(long_calls == 1);
+    BOOST_REQUIRE(asked);
+    BOOST_TEST(*asked == 60.0);
   }());
 }
 
